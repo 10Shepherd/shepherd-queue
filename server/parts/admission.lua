@@ -1,7 +1,7 @@
 Shepherd = Shepherd or {}
 Shepherd.QueueParts = Shepherd.QueueParts or {}
 
-local Util, QueueCore, Priority = Shepherd.Util, Shepherd.QueueCore, Shepherd.Priority
+local Util, QueueCore, Priority, Cards = Shepherd.Util, Shepherd.QueueCore, Shepherd.Priority, Shepherd.Cards
 
 -- Connecting players: checks, ranking, queue order and admissions.
 function Shepherd.QueueParts.admission(Q)
@@ -13,6 +13,19 @@ function Shepherd.QueueParts.admission(Q)
         Q.stats:reject(reason)
         if reason == 'unavailable' then
             Q.outageRejected = Q.outageRejected + 1
+        end
+        if reason == 'whitelist' and settings.whitelistCard.enabled then
+            -- Show the card with the Apply link; the rejection follows when they close it or it times out.
+            local finished = false
+            local function finish()
+                if not finished then
+                    finished = true
+                    deferrals.done(Q.prefixed(message))
+                end
+            end
+            deferrals.presentCard(json.encode(Cards.whitelist(settings.whitelistCard, message, t)), finish)
+            SetTimeout(settings.whitelistCard.timeoutMs, finish)
+            return
         end
         deferrals.done(Q.prefixed(message))
     end
@@ -93,6 +106,13 @@ function Shepherd.QueueParts.admission(Q)
 
         Q.attempts:sweep(now)
 
+        -- Forget roles of players who are gone (not in game, waiting or loading).
+        for license in pairs(Q.roles) do
+            if not Q.inGame[license] and not queue:get(license) and not connecting[license] then
+                Q.roles[license] = nil
+            end
+        end
+
         local aging = settings.timePriority
         if aging.enabled then
             queue:reprioritize(function(entry)
@@ -113,12 +133,13 @@ function Shepherd.QueueParts.admission(Q)
 
     -- Ranking ------------------------------------------------------------------
 
+    -- Returns rank, or nil plus a message and a reason. Also returns the player's role set when it was read.
     local function rankPlayer(src, hasDiscord)
-        if #settings.rankings == 0 then
+        if not Q.needsRoles() then
             return { priority = settings.defaultPriority }
         end
         if not hasDiscord then
-            if settings.whitelistRequired then
+            if settings.whitelistRequired and #settings.rankings > 0 then
                 return nil, messages.MSG_NOT_WHITELISTED, 'whitelist'
             end
             return { priority = settings.defaultPriority }
@@ -131,10 +152,18 @@ function Shepherd.QueueParts.admission(Q)
         end
 
         if result.ok then
-            local rankings = Priority.resolveRankings(discord, settings.rankings)
-            local rank = Priority.pick(result.roles, rankings, settings.defaultPriority)
-            if settings.whitelistRequired and not rank.ranked then
-                return nil, messages.MSG_NOT_WHITELISTED, 'whitelist'
+            local roles = Q.roleSet(result.roles)
+            local blocked = Q.blockedMessage(roles)
+            if blocked then
+                return nil, blocked, 'blocked'
+            end
+            local rank = { priority = settings.defaultPriority }
+            if #settings.rankings > 0 then
+                local rankings = Priority.resolveRankings(discord, settings.rankings)
+                rank = Priority.pick(result.roles, rankings, settings.defaultPriority)
+                if settings.whitelistRequired and not rank.ranked then
+                    return nil, messages.MSG_NOT_WHITELISTED, 'whitelist'
+                end
             end
             if settings.booster.enabled and settings.booster.priority < rank.priority then
                 local okMember, member = pcall(discord.GetDiscordMember, discord, src)
@@ -146,14 +175,14 @@ function Shepherd.QueueParts.admission(Q)
                     }
                 end
             end
-            return rank
+            return rank, nil, nil, roles
         end
 
         if result.reason == 'not_member' or result.reason == 'no_discord' then
-            if settings.whitelistRequired then
+            if settings.whitelistRequired and #settings.rankings > 0 then
                 return nil, messages.MSG_NOT_WHITELISTED, 'whitelist'
             end
-        elseif settings.whitelistRequired then
+        elseif settings.whitelistRequired and #settings.rankings > 0 then
             -- Fail closed on whitelisted servers.
             return nil, messages.MSG_DISCORD_UNAVAILABLE, 'unavailable'
         else
@@ -233,14 +262,16 @@ function Shepherd.QueueParts.admission(Q)
             end
         end
 
-        local rank, rejection, reason = rankPlayer(src, discordId ~= nil)
+        local rank, rejection, reason, roles = rankPlayer(src, discordId ~= nil)
         if not rank then
+            if reason == 'blocked' then
+                logger.info(('%s has a blocked Discord role and was turned away'):format(license))
+            end
             return reject(deferrals, reason or 'whitelist', rejection)
         end
         if not Q.isPresent(src) then
             return
         end
-
         local name = Util.safeName(playerName or GetPlayerName(src) or license)
 
         if settings.playtime.enabled then
@@ -249,7 +280,20 @@ function Shepherd.QueueParts.admission(Q)
                 rank = { priority = rank.priority - bonus, message = rank.message, ranked = rank.ranked }
             end
         end
+        local department = roles and Q.departmentBoost(roles)
+        if department and department.priority < rank.priority then
+            logger.info(('%s gets %s priority (department short-handed)'):format(name, department.name))
+            rank = { priority = department.priority, message = department.message, ranked = rank.ranked }
+        end
+        local pass = Q.passFor(discordId, license)
+        if pass and pass.priority < rank.priority then
+            rank = { priority = pass.priority, message = messages.MSG_PRIORITY_PASS, ranked = rank.ranked }
+        end
         rank = applyBoosts(rank, license, name)
+
+        if Q.lock and rank.priority > Q.lock.maxPriority then
+            return reject(deferrals, 'locked', Q.lockMessage())
+        end
 
         local veto = externalRejection(src, {
             name = name,
@@ -260,6 +304,12 @@ function Shepherd.QueueParts.admission(Q)
         if veto then
             logger.info(('%s was rejected by another resource: %s'):format(name, Util.safeName(veto)))
             return reject(deferrals, 'vetoed', veto)
+        end
+
+        -- Kept for department counts once they are in game. Set here, after the last yield, so the cleanup in
+        -- processQueue can't drop it before the player is queued or loading.
+        if roles then
+            Q.roles[license] = roles
         end
 
         -- Admitted player retrying while loading keeps their slot.

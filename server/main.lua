@@ -1,5 +1,7 @@
 -- Shared setup. The work is done by the parts in server/parts/, which all receive this context (Q):
 --   persistence.lua  oxmysql: playtime, restart snapshot, saved stats
+--   access.lua       blocked roles, department balancing, priority passes, queue lock
+--   joinlog.lua      staff-only join/leave log with identifiers
 --   boards.lua       public status board and staff stats board
 --   admission.lua    connecting, queue order, admissions
 --   integrations.lua Discord outage alerts and txAdmin restart warnings
@@ -216,8 +218,10 @@ end
 ---------------------------------------------------------------------------
 
 Parts.persistence(Q)
+Parts.access(Q)
 Parts.boards(Q)
 Parts.admission(Q)
+Parts.joinlog(Q)
 Parts.integrations(Q)
 Parts.commands(Q)
 

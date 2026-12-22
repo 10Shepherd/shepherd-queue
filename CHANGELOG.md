@@ -2,6 +2,22 @@
 
 All notable changes to shepherd-queue. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.0
+
+### Added
+
+- `BlockedRoles`: players with a listed Discord role can't join, and players in game who get one are removed (`KickOnline`).
+- `WhitelistCard`: players who aren't whitelisted see a card with Apply and Discord buttons.
+- `Departments`: members of a short-handed department (fewer than `minOnline` in game) get priority, and the status board can show how many of each department are online.
+- Temporary priority passes: `queue pass`, `queue pass remove` and `queue passes`, kept across restarts, plus the `GrantPriorityPass`, `RemovePriorityPass` and `GetPriorityPasses` exports.
+- Queue lock: `queue lock [max priority] [message]` and `queue unlock`, kept across restarts, shown on the status board, plus the `IsQueueLocked` export and `locked` in the HTTP API status.
+- `JoinLog`: a staff-only join and leave log with Discord, license, Steam and FiveM IDs and session length (never IP addresses), through `shepherd_queue_joinlog_webhook`.
+- `/playtime` for players, and `/playtime <server id>` for staff with `shepherd.playtime.others`.
+
+### Changed
+
+- With `Rankings` empty, Discord roles are still read when blocked roles or departments need them.
+
 ## 1.3.0
 
 ### Added

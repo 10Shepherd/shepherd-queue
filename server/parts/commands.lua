@@ -18,6 +18,8 @@ local RESTART_ONLY = {
     'playtime.enabled',
     'restart.enabled',
     'discordAlert.enabled',
+    'joinLog',
+    'playtimeCommand',
 }
 
 local function settingAt(root, path)
@@ -127,6 +129,7 @@ function Shepherd.QueueParts.commands(Q)
             { settings.webhook.enabled, 'queue webhook', 'shepherd_queue_webhook' },
             { settings.statusBoard.enabled, 'status board', 'shepherd_queue_status_webhook' },
             { adminHook, 'staff webhook', 'shepherd_queue_admin_webhook' },
+            { settings.joinLog.enabled, 'join log', 'shepherd_queue_joinlog_webhook' },
         }) do
             if hook[1] then
                 local url = GetConvar(hook[3], '')
@@ -196,6 +199,32 @@ function Shepherd.QueueParts.commands(Q)
         return nil
     end
 
+    -- A Discord ID (17-20 digits), license:xxx, or the server ID of a connected player.
+    -- Returns the pass key (Discord ID, or license without one) and a label.
+    local function passTarget(arg)
+        arg = tostring(arg or '')
+        if arg:match('^%d+$') and #arg >= 17 and #arg <= 20 then
+            return arg, '<@' .. arg .. '>'
+        end
+        local license = arg:match('^license:(%w+)$')
+        if license then
+            return license, 'license:' .. license
+        end
+        local id = tonumber(arg)
+        if id and GetPlayerName(id) then
+            local identifiers = GetPlayerIdentifiers(id)
+            local key = Util.findIdentifier(identifiers, 'discord') or Util.findIdentifier(identifiers, 'license')
+            if key then
+                return key, ('%s (#%d)'):format(Util.safeName(GetPlayerName(id)), id)
+            end
+        end
+        return nil
+    end
+
+    local function hoursLeft(expires)
+        return math.max(0, expires - os.time()) / 3600
+    end
+
     local function onQueueCommand(src, args)
         local function reply(message)
             if src == 0 then
@@ -234,6 +263,82 @@ function Shepherd.QueueParts.commands(Q)
             return
         end
 
+        if action == 'lock' then
+            local maxPriority = tonumber(args[2])
+            local message = Util.truncate(table.concat(args, ' ', maxPriority and 3 or 2), 200)
+            maxPriority = maxPriority or settings.lock.defaultMaxPriority
+            local removed = Q.setLock(maxPriority, message, staff)
+            logger.info(('%s locked the queue to priority %s or better'):format(staff, tostring(maxPriority)))
+            reply(
+                ('queue locked: only priority %s or better may join%s. `%s unlock` opens it again.'):format(
+                    tostring(maxPriority),
+                    removed > 0 and (' (%d waiting players were removed)'):format(removed) or '',
+                    name
+                )
+            )
+            Q.publishStatus()
+            return
+        end
+
+        if action == 'unlock' then
+            if Q.clearLock() then
+                logger.info(('%s unlocked the queue'):format(staff))
+                reply('queue unlocked')
+                Q.publishStatus()
+            else
+                reply('the queue is not locked')
+            end
+            return
+        end
+
+        if action == 'pass' then
+            if tostring(args[2]):lower() == 'remove' then
+                local key, label = passTarget(args[3])
+                if key and Q.passes:remove(key) then
+                    logger.info(('%s removed the priority pass of %s'):format(staff, label))
+                    reply(('pass removed for %s'):format(label))
+                else
+                    reply('no pass found; use a Discord ID, license:xxx or a server ID')
+                end
+                return
+            end
+            local key, label = passTarget(args[2])
+            local priority, hours = tonumber(args[3]), tonumber(args[4])
+            if not key or not priority or not hours or hours <= 0 or hours > settings.passes.maxHours then
+                reply(
+                    ('usage: %s pass <discord id | license:xxx | server id> <priority> <hours, up to %d> [note]'):format(
+                        name,
+                        settings.passes.maxHours
+                    )
+                )
+                return
+            end
+            local note = Util.truncate(table.concat(args, ' ', 5), 100)
+            Q.passes:grant(key, priority, hours, staff, note)
+            logger.info(
+                ('%s gave %s priority %s for %s hours'):format(staff, label, tostring(priority), tostring(hours))
+            )
+            reply(('%s has priority %s for %s hours'):format(label, tostring(priority), tostring(hours)))
+            return
+        end
+
+        if action == 'passes' then
+            local list = Q.passes:list()
+            reply(('%d active priority passes'):format(#list))
+            for _, pass in ipairs(list) do
+                reply(
+                    ('%s  priority %s  %.1fh left  by %s%s'):format(
+                        pass.id,
+                        tostring(pass.priority),
+                        hoursLeft(pass.expires),
+                        tostring(pass.by),
+                        pass.note and ('  "%s"'):format(pass.note) or ''
+                    )
+                )
+            end
+            return
+        end
+
         if action == 'front' or action == 'kick' then
             local entry = findQueued(args[2])
             if not entry then
@@ -263,14 +368,11 @@ function Shepherd.QueueParts.commands(Q)
             return
         end
 
+        reply(('usage: %s list | front <id or #position> | kick <id or #position> [reason] | reload'):format(name))
         reply(
-            ('usage: %s list | %s front <id or #position> | %s kick <id or #position> [reason] | %s reload'):format(
-                name,
-                name,
-                name,
-                name
-            )
+            ('       %s lock [max priority] [message] | unlock | pass <player> <priority> <hours> [note]'):format(name)
         )
+        reply(('       %s pass remove <player> | passes'):format(name))
     end
 
     if settings.command.enabled then
@@ -309,10 +411,10 @@ function Shepherd.QueueParts.commands(Q)
         return Q.connectingCount()
     end)
 
-    exports('GetPlaytimeMinutes', function(src)
+    local function playtimeOf(src)
         local id = tonumber(src)
-        local license = id and Util.findIdentifier(GetPlayerIdentifiers(id), 'license')
-        if not license or not Q.dbReady then
+        local license = id and GetPlayerName(id) and Util.findIdentifier(GetPlayerIdentifiers(id), 'license')
+        if not license or not Q.dbReady or not settings.playtime.enabled then
             return nil
         end
         local minutes = Q.loadPlaytime(license)
@@ -321,6 +423,71 @@ function Shepherd.QueueParts.commands(Q)
             minutes = minutes + (GetGameTimer() - session.flushedAt) // 60000
         end
         return minutes
+    end
+
+    exports('GetPlaytimeMinutes', playtimeOf)
+
+    -- /playtime for players; staff with `shepherd.playtime.others` (and the console) can look up others.
+    if settings.playtimeCommand.enabled then
+        RegisterCommand(settings.playtimeCommand.name, function(src, args)
+            local function reply(message)
+                if src == 0 then
+                    print(message)
+                else
+                    TriggerClientEvent('chat:addMessage', src, { args = { t('CHAT_AUTHOR'), message } })
+                end
+            end
+            if not (settings.playtime.enabled and Q.dbReady) then
+                return reply(t('PLAYTIME_OFF'))
+            end
+            local target = src
+            if args[1] then
+                if src ~= 0 and not IsPlayerAceAllowed(src, 'shepherd.playtime.others') then
+                    return reply(t('PLAYTIME_NO_ACCESS'))
+                end
+                target = tonumber(args[1])
+            elseif src == 0 then
+                return reply(('usage: %s <server id>'):format(settings.playtimeCommand.name))
+            end
+            local minutes = playtimeOf(target)
+            if not minutes then
+                return reply(t('PLAYTIME_NOT_FOUND'))
+            end
+            reply(t(target == src and 'PLAYTIME_SELF' or 'PLAYTIME_OTHER', {
+                NAME = Util.safeName(GetPlayerName(target) or '?'),
+                HOURS = minutes // 60,
+                MINUTES = minutes % 60,
+            }))
+        end, false)
+    end
+
+    exports('GrantPriorityPass', function(target, priority, hours, note)
+        local key = passTarget(target)
+        priority, hours = tonumber(priority), tonumber(hours)
+        if not key or not priority or not hours or hours <= 0 or hours > settings.passes.maxHours then
+            return false
+        end
+        Q.passes:grant(
+            key,
+            priority,
+            hours,
+            GetInvokingResource() or 'export',
+            Util.truncate(tostring(note or ''), 100)
+        )
+        return true
+    end)
+
+    exports('RemovePriorityPass', function(target)
+        local key = passTarget(target)
+        return key ~= nil and Q.passes:remove(key)
+    end)
+
+    exports('GetPriorityPasses', function()
+        return Q.passes:list()
+    end)
+
+    exports('IsQueueLocked', function()
+        return Q.lock ~= nil, Q.lock and Q.lock.maxPriority or nil
     end)
 
     -- HTTP API ---------------------------------------------------------------------------
@@ -343,6 +510,7 @@ function Shepherd.QueueParts.commands(Q)
         status = function()
             local state = Q.serverState()
             return {
+                locked = Q.lock ~= nil,
                 queued = queue:size(),
                 loading = state.connecting,
                 players = state.players,

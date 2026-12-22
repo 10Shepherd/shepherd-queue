@@ -35,6 +35,52 @@ local function roleRef(value)
     return nil
 end
 
+local function str(value, default)
+    return type(value) == 'string' and value or default
+end
+
+-- { { role = ..., message = ... } }
+local function normalizeBlocked(raw, errors)
+    local out = {}
+    for index, entry in ipairs(type(raw) == 'table' and raw or {}) do
+        local ref = type(entry) == 'table' and roleRef(entry.role) or roleRef(entry)
+        if ref then
+            out[#out + 1] = { role = ref, message = type(entry) == 'table' and str(entry.message, '') or '' }
+        else
+            errors[#errors + 1] = ('BlockedRoles.Roles[%d] needs a role'):format(index)
+        end
+    end
+    return out
+end
+
+-- { { name, roles = {...}, minOnline, priority } }
+local function normalizeDepartments(raw, errors)
+    local out = {}
+    for index, entry in ipairs(type(raw) == 'table' and raw or {}) do
+        local label = ('Departments.List[%d]'):format(index)
+        if type(entry) ~= 'table' then
+            errors[#errors + 1] = label .. ' must be a table'
+        else
+            local roles = {}
+            for _, role in ipairs(type(entry.roles) == 'table' and entry.roles or { entry.roles }) do
+                roles[#roles + 1] = roleRef(role)
+            end
+            local name = str(entry.name, '')
+            if name == '' or #roles == 0 or not tonumber(entry.priority) then
+                errors[#errors + 1] = label .. ' needs a name, at least one role and a numeric priority'
+            else
+                out[#out + 1] = {
+                    name = name,
+                    roles = roles,
+                    minOnline = math.max(0, math.floor(tonumber(entry.minOnline) or 0)),
+                    priority = tonumber(entry.priority),
+                }
+            end
+        end
+    end
+    return out
+end
+
 local function normalizeRankings(raw, errors)
     local rankings = {}
     if type(raw) ~= 'table' then
@@ -102,6 +148,13 @@ function ConfigCheck.normalize(raw)
     local timePriority = type(raw.TimePriority) == 'table' and raw.TimePriority or {}
     local httpApi = type(raw.HttpApi) == 'table' and raw.HttpApi or {}
     local board = type(raw.StatusBoard) == 'table' and raw.StatusBoard or {}
+    local blocked = type(raw.BlockedRoles) == 'table' and raw.BlockedRoles or {}
+    local departments = type(raw.Departments) == 'table' and raw.Departments or {}
+    local card = type(raw.WhitelistCard) == 'table' and raw.WhitelistCard or {}
+    local joinLog = type(raw.JoinLog) == 'table' and raw.JoinLog or {}
+    local playtimeCommand = type(raw.PlaytimeCommand) == 'table' and raw.PlaytimeCommand or {}
+    local passes = type(raw.PriorityPasses) == 'table' and raw.PriorityPasses or {}
+    local lock = type(raw.QueueLock) == 'table' and raw.QueueLock or {}
     local discordAlert = type(raw.DiscordAlert) == 'table' and raw.DiscordAlert or {}
     local txAdmin = type(raw.TxAdmin) == 'table' and raw.TxAdmin or {}
     local grace = type(raw.QueueGrace) == 'table' and raw.QueueGrace or {}
@@ -166,6 +219,38 @@ function ConfigCheck.normalize(raw)
         },
         txAdmin = {
             restartWarning = bool(txAdmin.RestartWarning, true),
+        },
+        blocked = {
+            kickOnline = bool(blocked.KickOnline, true),
+            roles = normalizeBlocked(blocked.Roles, errors),
+        },
+        departments = {
+            enabled = bool(departments.Enabled, false),
+            showOnBoard = bool(departments.ShowOnStatusBoard, true),
+            list = normalizeDepartments(departments.List, errors),
+        },
+        whitelistCard = {
+            enabled = bool(card.Enabled, false),
+            applyLink = str(card.ApplyLink, ''),
+            discordLink = str(card.DiscordLink, ''),
+            timeoutMs = number(card.TimeoutSeconds, 60, 5, 600) * 1000,
+        },
+        joinLog = {
+            enabled = bool(joinLog.Enabled, false),
+            username = str(joinLog.Username, 'Join log'),
+        },
+        playtimeCommand = {
+            enabled = bool(playtimeCommand.Enabled, true),
+            name = type(playtimeCommand.Name) == 'string'
+                    and playtimeCommand.Name:match(COMMAND_PATTERN)
+                    and playtimeCommand.Name
+                or 'playtime',
+        },
+        passes = {
+            maxHours = number(passes.MaxHours, 720, 1, 8760),
+        },
+        lock = {
+            defaultMaxPriority = number(lock.DefaultMaxPriority, 100),
         },
         statusBoard = {
             enabled = bool(board.Enabled, false),
@@ -251,6 +336,23 @@ function ConfigCheck.normalize(raw)
         if type(key) == 'string' and type(text) == 'string' then
             settings.messages[key] = text
         end
+    end
+
+    if settings.whitelistCard.enabled then
+        for _, key in ipairs({ 'applyLink', 'discordLink' }) do
+            local link = settings.whitelistCard[key]
+            if link ~= '' and not link:match('^https?://[%w%-%.]+') then
+                warnings[#warnings + 1] = ('WhitelistCard.%s must start with http:// or https://; ignored'):format(
+                    key:gsub('^%l', string.upper)
+                )
+            end
+        end
+        if not settings.whitelistRequired then
+            warnings[#warnings + 1] = 'WhitelistCard is enabled but WhitelistRequired is off, so it is never shown'
+        end
+    end
+    if settings.departments.enabled and #settings.departments.list == 0 then
+        warnings[#warnings + 1] = 'Departments is enabled but Departments.List is empty'
     end
 
     if type(command.Name) == 'string' and not command.Name:match(COMMAND_PATTERN) then

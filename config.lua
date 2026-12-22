@@ -16,6 +16,43 @@ Config = {
 
     WhitelistRequired = false,
 
+    -- Players who aren't whitelisted see a card with these buttons instead of a plain message.
+    WhitelistCard = {
+        Enabled = false,
+        ApplyLink = '', -- your application form, e.g. 'https://example.com/apply'
+        DiscordLink = '',
+        TimeoutSeconds = 60, -- the card closes by itself after this
+    },
+
+    -- Players with one of these Discord roles can't join (suspensions, bans).
+    -- role: ID, alias or exact role name. message: '' uses MSG_BLOCKED.
+    BlockedRoles = {
+        KickOnline = true, -- also remove players in game when they get the role (needs AcePerms.AutoRefresh or RoleWatch in shepherd-discord)
+        Roles = {
+            -- { role = 'Suspended', message = 'You are suspended. Appeal in #appeals on our Discord.' },
+        },
+    },
+
+    -- While fewer than MinOnline players of a department are in game, its members get Priority.
+    Departments = {
+        Enabled = false,
+        ShowOnStatusBoard = true, -- "Police 4 · EMS 2" on the status board
+        List = {
+            -- { name = 'Police', roles = { 'Police' }, minOnline = 4, priority = 50 },
+            -- { name = 'EMS', roles = { 'EMS', 'Fire' }, minOnline = 2, priority = 50 },
+        },
+    },
+
+    -- queue pass <player> <priority> <hours> [note]: timed priority, kept across restarts.
+    PriorityPasses = {
+        MaxHours = 720,
+    },
+
+    -- queue lock [max priority] [message]: only players with that priority or better may join. Kept across restarts.
+    QueueLock = {
+        DefaultMaxPriority = 100,
+    },
+
     -- Reject Discord accounts younger than this many days (read from the Discord ID). 0 = off.
     MinAccountAgeDays = 0,
 
@@ -133,6 +170,20 @@ Config = {
         WindowSeconds = 600,
         Priority = 10, -- only if better than their own rank
         Reasons = { 'crash', 'stopped working', 'timed out' }, -- case-insensitive
+    },
+
+    -- Staff-only log of joins and leaves with Discord, license, Steam and FiveM IDs (never IPs). Webhook in server.cfg:
+    -- set shepherd_queue_joinlog_webhook "URL"
+    JoinLog = {
+        Enabled = false,
+        Username = 'Join log',
+    },
+
+    -- /playtime shows a player their hours (needs PlaytimePriority's database). Staff with
+    -- add_ace group.admin shepherd.playtime.others allow   can use /playtime <server id>.
+    PlaytimeCommand = {
+        Enabled = true,
+        Name = 'playtime',
     },
 
     Webhook = {

@@ -20,6 +20,13 @@
 ---@field level 'ok'|'warn'|'fail'
 ---@field text string
 
+---@class ShepherdQueuePass
+---@field id string Discord ID, or license for players without Discord
+---@field priority number
+---@field expires integer unix time
+---@field by string who gave it
+---@field note? string
+
 ---@class ShepherdQueue
 local ShepherdQueue = {}
 
@@ -46,5 +53,24 @@ function ShepherdQueue:ReloadConfig() end
 
 ---@return ShepherdQueueHealthLine[]
 function ShepherdQueue:HealthCheck() end
+
+---Gives a timed priority pass. target: Discord ID, 'license:xxx' or the server ID of a connected player.
+---@param target string|integer
+---@param priority number
+---@param hours number up to PriorityPasses.MaxHours
+---@param note? string
+---@return boolean ok
+function ShepherdQueue:GrantPriorityPass(target, priority, hours, note) end
+
+---@param target string|integer
+---@return boolean removed
+function ShepherdQueue:RemovePriorityPass(target) end
+
+---@return ShepherdQueuePass[] passes sorted by expiry
+function ShepherdQueue:GetPriorityPasses() end
+
+---@return boolean locked
+---@return number|nil maxPriority
+function ShepherdQueue:IsQueueLocked() end
 
 return ShepherdQueue

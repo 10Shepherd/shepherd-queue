@@ -15,6 +15,8 @@ local REASON_KEYS = {
     account_age = 'REASON_ACCOUNT_AGE',
     vetoed = 'REASON_VETOED',
     unavailable = 'REASON_UNAVAILABLE',
+    blocked = 'REASON_BLOCKED',
+    locked = 'REASON_LOCKED',
 }
 
 -- The hostname prefix, the public status board and the staff stats board.
@@ -73,6 +75,9 @@ function Shepherd.QueueParts.boards(Q)
         local minutes = (state.uptimeSeconds % 3600) // 60
         local status = state.restarting and t('STATUS_RESTARTING') or t('STATUS_ONLINE')
         local description = status
+        if state.locked and not state.restarting then
+            description = description .. '\n' .. t('STATUS_LOCKED')
+        end
         if state.restartAt and not state.restarting then
             description = description
                 .. '\n'
@@ -84,25 +89,34 @@ function Shepherd.QueueParts.boards(Q)
                 TIME = ('<t:%d:R>'):format(state.unixTime),
                 SECONDS = settings.statusBoard.intervalSeconds,
             })
+        local fields = {
+            {
+                name = t('STATUS_PLAYERS'),
+                value = ('%d / %d'):format(state.players, state.maxPlayers),
+                inline = true,
+            },
+            { name = t('STATUS_QUEUE'), value = tostring(state.queued), inline = true },
+            { name = t('STATUS_LOADING'), value = tostring(state.loading), inline = true },
+            { name = t('STATUS_WAIT'), value = state.wait, inline = true },
+            {
+                name = t('STATUS_UPTIME'),
+                value = t('STATUS_UPTIME_VALUE', { HOURS = hours, MINUTES = minutes }),
+                inline = true,
+            },
+        }
+        if state.departments and #state.departments > 0 then
+            local parts = {}
+            for _, department in ipairs(state.departments) do
+                parts[#parts + 1] = ('%s %d'):format(department.name, department.count)
+            end
+            fields[#fields + 1] =
+                { name = t('STATUS_DEPARTMENTS'), value = table.concat(parts, ' · '), inline = false }
+        end
         return {
             title = serverName(settings.statusBoard.serverName),
             description = description,
-            color = (state.restarting or state.restartAt) and ORANGE or GREEN,
-            fields = {
-                {
-                    name = t('STATUS_PLAYERS'),
-                    value = ('%d / %d'):format(state.players, state.maxPlayers),
-                    inline = true,
-                },
-                { name = t('STATUS_QUEUE'), value = tostring(state.queued), inline = true },
-                { name = t('STATUS_LOADING'), value = tostring(state.loading), inline = true },
-                { name = t('STATUS_WAIT'), value = state.wait, inline = true },
-                {
-                    name = t('STATUS_UPTIME'),
-                    value = t('STATUS_UPTIME_VALUE', { HOURS = hours, MINUTES = minutes }),
-                    inline = true,
-                },
-            },
+            color = (state.restarting or state.restartAt or state.locked) and ORANGE or GREEN,
+            fields = fields,
         }
     end
 
@@ -195,8 +209,14 @@ function Shepherd.QueueParts.boards(Q)
         local size = Q.queue:size()
         local now = GetGameTimer()
         local minutes = Q.restartMinutes(now)
+        local departments
+        if settings.departments.enabled and settings.departments.showOnBoard then
+            departments = Q.departmentCounts()
+        end
         return {
             restarting = restarting,
+            locked = Q.lock ~= nil,
+            departments = departments,
             restartAt = minutes and os.time() + (Q.restartAt - now) // 1000 or nil,
             players = state.players,
             maxPlayers = state.maxClients,

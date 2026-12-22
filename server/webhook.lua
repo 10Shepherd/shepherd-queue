@@ -49,13 +49,24 @@ function Webhook:payload(kind, title, playerName, detail)
 end
 
 function Webhook:post(kind, title, playerName, detail)
+    self:enqueue(self:payload(kind, title, playerName, detail))
+end
+
+-- A ready-made embed. Mentions in it render but never ping.
+function Webhook:postEmbed(embed)
+    self:enqueue(
+        self.rt.json.encode({ username = self.username, allowed_mentions = { parse = {} }, embeds = { embed } })
+    )
+end
+
+function Webhook:enqueue(body)
     if not self.url then
         return
     end
     if #self.backlog >= MAX_BACKLOG then
         table.remove(self.backlog, 1)
     end
-    self.backlog[#self.backlog + 1] = self:payload(kind, title, playerName, detail)
+    self.backlog[#self.backlog + 1] = body
     if not self.running then
         self.running = true
         self.rt.createThread(function()
