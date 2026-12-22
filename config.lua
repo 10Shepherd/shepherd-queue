@@ -11,7 +11,7 @@ Config = {
 
     Requirements = {
         Discord = true,
-        Steam = true, -- needs steam_webApiKey in server.cfg
+        Steam = true, -- needs `set sv_enforceSteamAuth true` in server.cfg and FXServer build 38004+
     },
 
     WhitelistRequired = false,
@@ -71,6 +71,20 @@ Config = {
     -- set shepherd_queue_api_key "a long random string"
     HttpApi = {
         Enabled = false,
+        MaxBadKeys = 5, -- wrong keys from one address before it is refused
+        LockoutSeconds = 600,
+    },
+
+    -- Console warning, and a post to shepherd_queue_admin_webhook if set, when Discord can't be reached
+    -- (bot token reset, Discord outage). A second post follows when it works again.
+    DiscordAlert = {
+        Enabled = true,
+        AfterSeconds = 120,
+    },
+
+    -- Show txAdmin's scheduled restarts to waiting players and on the status board.
+    TxAdmin = {
+        RestartWarning = true,
     },
 
     -- One Discord message edited every IntervalSeconds with players, queue and wait. Webhook in server.cfg:

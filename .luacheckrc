@@ -23,3 +23,6 @@ files['fxmanifest.lua'] = { allow_defined_top = true, ignore = { '1' } }
 
 -- Local test harness (not published).
 files['tests'] = { globals = { 'TEST_ROOT' }, ignore = { '212' } }
+
+-- Editor type definitions (---@meta): empty method bodies by design.
+files['types'] = { ignore = { '212' } }

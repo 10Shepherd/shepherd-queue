@@ -25,7 +25,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **Integration.** Other resources can veto a connection (for bans or custom whitelists), and are told when players are queued, admitted or leave.
 - **Reconnect rate limit.** A player who reconnects more than 5 times a minute is asked to wait, so reconnect spam can't flood Discord lookups.
 - **Time-based priority** (optional). Every minute waited improves a player's place a little, so low ranks aren't stuck forever on a busy server.
-- **HTTP API for your Discord bot** (optional). Read-only, key-protected endpoints that tell your own bot a player's queue position and wait, for example for a `/queue` slash command.
+- **HTTP API for your Discord bot** (optional). Read-only, key-protected endpoints (an address that sends 5 wrong keys is refused for 10 minutes) that tell your own bot a player's queue position and wait, for example for a `/queue` slash command.
 - **Status board** (optional). One Discord message, edited every minute, showing whether the server is online, players, queue size, players loading in, the estimated wait and uptime.
 - **Translations.** Every message comes in English, German, French and Spanish, and you can add your own language.
 - **Update notice** (optional, on by default). At start it asks GitHub once whether a newer release exists and logs a line if so.
@@ -35,6 +35,8 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **Staff stats board** (optional). A second Discord message for a staff-only channel with today's peak players, unique players, average and longest wait, busiest queue hour, crashes, kicks and rejections. At midnight it posts a summary of the day.
 - **Config reload.** `queue reload` (or `shepherd reload`) applies `config.lua` changes without a restart.
 - **Health check.** `shepherd check` in shepherd-discord also checks the queue's webhooks, database and settings.
+- **Discord outage alert.** If Discord can't be reached for 2 minutes (Discord is down, or the bot token was reset), the console warns and staff get a message in the staff channel. Another message follows when it works again, with how many players were turned away meanwhile.
+- **txAdmin restart warnings.** When txAdmin announces a scheduled restart, waiting players see "Server restarts in 5 min." and the status board shows the restart time. On txAdmin's shutdown warning the queue saves playtime, stats and the restart snapshot straight away.
 - **Crash priority.** A player whose game crashes gets boosted priority for 10 minutes, once. Crashes, "stopped working" errors and timeouts count; quitting, kicks and server restarts don't.
 - **Optional extras.**
   - The queue length can be shown in the server name.
@@ -48,7 +50,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **FXServer**: a current FiveM server artifact, with Lua 5.4 and `fx_version 'cerulean'`. The resource uses deferrals and the server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`. It has been tested on a live FXServer. See [Testing](#testing) to check your own setup.
 - **[shepherd-discord](https://github.com/10Shepherd/shepherd-discord)**: required, and declared as a `dependency` in the manifest. It provides role lookups. Configure it first.
 - **[oxmysql](https://github.com/communityox/oxmysql)**: optional. Only `PlaytimePriority`, `RestartPriority` and saving the staff stats across restarts use it. Without those, the resource needs no database.
-- **Steam requirement**: if `Requirements.Steam = true`, the server needs `set steam_webApiKey "..."`, or nobody will have a `steam:` identifier.
+- **Steam requirement**: if `Requirements.Steam = true`, the server needs FXServer build **38004 or newer** and `set sv_enforceSteamAuth true` in `server.cfg`. Since FiveM's Steam authentication update (November 2026), `steam_webApiKey` is deprecated and no longer needed. Players may be asked to link their Steam account to their FiveM account the first time they connect. The queue warns at start, and `shepherd check` reports it, if either is missing.
 
 ## Installation
 
@@ -84,7 +86,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
    set shepherd_queue_admin_webhook "https://discord.com/api/webhooks/<id>/<token>"
    ```
 
-   Use a different channel from the public status board. Who can see the board is decided only by the Discord channel's permissions.
+   Use a different channel from the public status board. Who can see the board is decided only by the Discord channel's permissions. The same webhook also gets the [Discord outage alerts](#discord-outage-alert), so it is worth setting even without the stats board.
 9. Optional, for `PlaytimePriority`, `RestartPriority` or saved stats: install [oxmysql](https://github.com/communityox/oxmysql), set its `mysql_connection_string`, and start it before the queue:
 
    ```cfg
@@ -122,7 +124,9 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `UpdateCheck` | `true` | At start, ask GitHub once for the latest release and log if it is newer. |
 | `ConnectRateLimit.Enabled` / `.MaxAttempts` / `.WindowSeconds` | `true`, `5`, `60` | Connection attempts allowed per Rockstar license per window. Extra attempts see `MSG_TOO_FAST`. |
 | `TimePriority.Enabled` / `.PointsPerMinute` / `.MaxBonus` | `false`, `10`, `0` | Each full minute waited lowers the player's priority number by `PointsPerMinute`, up to `MaxBonus` (`0` = no cap). Staff moves (`queue front`) always stay first. |
-| `HttpApi.Enabled` | `false` | Turn on the bot endpoints. Needs the `shepherd_queue_api_key` convar. |
+| `HttpApi.Enabled` / `.MaxBadKeys` / `.LockoutSeconds` | `false`, `5`, `600` | Turn on the bot endpoints. Needs the `shepherd_queue_api_key` convar. An address that sends `MaxBadKeys` wrong keys within `LockoutSeconds` is refused for `LockoutSeconds`. |
+| `DiscordAlert.Enabled` / `.AfterSeconds` | `true`, `120` | Warn when Discord has been unreachable this long (see below). Posts to `shepherd_queue_admin_webhook` if it is set; otherwise the console only. |
+| `TxAdmin.RestartWarning` | `true` | Show txAdmin's scheduled restarts to waiting players and on the status board. |
 | `AdminBoard.Enabled` / `.IntervalSeconds` / `.DailySummary` / `.SaveStats` / `.ServerName` / `.Username` | `false`, `300`, `true`, `true`, `''`, `'Server stats'` | The staff stats board (see below). `IntervalSeconds` is at least 60. `SaveStats` keeps today's numbers across restarts when oxmysql runs. |
 | `PlaytimePriority.Enabled` / `.Tiers` | `false`, 10 h → 25, 50 h → 50, 200 h → 100 | The best tier a player reaches is subtracted from their rank priority. Needs oxmysql. |
 | `RestartPriority.Enabled` / `.Priority` / `.WindowSeconds` / `.MaxDowntimeSeconds` | `false`, `20`, `600`, `900` | Priority for players who were online before a restart, used if it beats their own rank. It lasts `WindowSeconds` after start. If the server was down longer than `MaxDowntimeSeconds`, it counts as a fresh start and nobody gets it. Needs oxmysql. |
@@ -215,7 +219,7 @@ Estimated wait about 4 min    Uptime 3h 12m
 ```
 
 - **One message, edited in place.** The message ID is stored with FiveM's resource KVP, so restarts keep editing the same message. If someone deletes it, a new one is posted on the next update.
-- **Restarts.** On a normal resource stop the board switches to "🟠 Restarting".
+- **Restarts.** On a normal resource stop the board switches to "🟠 Restarting". With txAdmin, a scheduled restart shows as "🟠 Restart in 5 minutes" as soon as txAdmin announces it (see [txAdmin restarts](#txadmin-restarts)).
 - **Crashes and outages.** If the server crashes or loses its connection, nothing can update the board. The "Last updated" time is a Discord timestamp that keeps counting up ("5 minutes ago"), so anyone can see it's stale.
 - **Estimated wait** is the wait for someone joining now, using the same estimate as the queue message. It shows "no wait" when the queue is empty.
 - **No player names** are shown, because the channel may be public.
@@ -251,7 +255,7 @@ Rejected  account too new 2, reconnect spam 1, whitelist 4
 | `shepherd_queue_playtime` | `license`, `minutes`, `last_seen`: one row per player. |
 | `shepherd_queue_state` | `name`, `value`, `updated_at`: the list of licenses online at the last snapshot (`online`) and today's stats (`stats`). |
 
-- Playtime is counted from `playerJoining` to `playerDropped`, saved every minute and when a player leaves or the resource stops. Minutes are added with one `INSERT ... ON DUPLICATE KEY UPDATE`, so two servers can share the table.
+- Playtime is counted from `playerJoining` to `playerDropped`, saved every minute and when a player leaves or the resource stops. Everyone's minutes go into one `INSERT ... ON DUPLICATE KEY UPDATE` per minute (up to 200 players per query), and minutes are added rather than overwritten, so two servers can share the table.
 - The online snapshot is saved every minute and on stop. "Down for longer than `MaxDowntimeSeconds`" is measured from the last snapshot.
 - All queries use parameters (`?`), and are listed in `server/db.lua`.
 - If oxmysql isn't started, these features are switched off with a warning. The queue itself keeps working. If the database stops answering, a lookup gives up after 10 seconds and the player is queued without the bonus.
@@ -265,7 +269,7 @@ FiveM can't receive Discord slash commands itself, so your own bot asks the serv
 | `GET /shepherd-queue/status` | `{ "queued": 3, "loading": 1, "players": 48, "maxPlayers": 48 }` |
 | `GET /shepherd-queue/position/<discordId>` | `{ "queued": true, "position": 2, "size": 3, "eta": "about 4 min", "etaSeconds": 230 }`, or `{ "queued": false }` |
 
-Every request needs `Authorization: Bearer <key>`. Anything else gets `401`, and other methods or paths get `405` or `404`.
+Every request needs `Authorization: Bearer <key>`. Anything else gets `401`, and other methods or paths get `405` or `404`. An address that sends 5 wrong keys within 10 minutes gets `429` for the next 10 minutes, even with the right key (`MaxBadKeys`, `LockoutSeconds`), and the console logs it once.
 
 ```sh
 curl -H "Authorization: Bearer $KEY" http://your-server:30120/shepherd-queue/position/111111111111111111
@@ -283,6 +287,27 @@ await interaction.reply({
   ephemeral: true,
 });
 ```
+
+## Discord outage alert
+
+shepherd-discord keeps track of whether Discord answers (`GetDiscordStatus`). When it has failed for `DiscordAlert.AfterSeconds` (2 minutes by default), the queue:
+
+- prints a console warning, and
+- posts to the staff channel (`shepherd_queue_admin_webhook`, the same webhook as the staff stats board), for example: *"Discord unreachable: shepherd-discord has not reached Discord for 2 min (the bot token is wrong or was reset). The whitelist is on, so players are being rejected until it works again."*
+
+When Discord works again it posts *"Discord works again after 7 min. Players rejected meanwhile: 12."* There is one alert per outage. The causes it reports are a network or Discord failure, a wrong or reset bot token, shepherd-discord not being configured, or shepherd-discord not running.
+
+The webhook doesn't need `AdminBoard.Enabled`: with only the convar set, you get the alerts without the stats board.
+
+## txAdmin restarts
+
+With txAdmin, the queue listens to its server events (documented in txAdmin's `docs/events.md`):
+
+- `txAdmin:events:scheduledRestart` (30, 15, 10, 5, 4, 3, 2 and 1 minutes before): waiting players see `MSG_RESTART_SOON` ("Server restarts in 5 min.") before their queue message, and the status board shows "Restart in 5 minutes". From 1 minute before, the queue also saves its data.
+- `txAdmin:events:scheduledRestartSkipped`: the warning goes away.
+- `txAdmin:events:serverShuttingDown`: playtime, stats and the restart snapshot are saved at once, and the status board switches to "Restarting". This covers restarts where txAdmin kills the process before `onResourceStop` can run.
+
+Without txAdmin nothing changes. Turn the warning off with `TxAdmin.RestartWarning = false`; the saving still happens.
 
 ## How admission works
 
@@ -340,19 +365,25 @@ Any key you leave out falls back to English.
 - A place held by `QueueGrace` is tied to the Rockstar license, so only the same player can take it back.
 - The account age is read from the Discord ID FiveM verified for that player, so a client can't fake it.
 - The database stores Rockstar license identifiers and minutes played, nothing else about players. Queries are parameterized.
+- The HTTP API refuses an address for 10 minutes after 5 wrong keys, so scanners can't keep guessing, and each lockout is logged once. The address is the one FiveM reports for the request; behind a reverse proxy that is the proxy's address, so one bad client can lock out others using the same proxy.
+- Outage alerts contain only the duration, the cause and a count of rejected players. The txAdmin events are local server events, so clients can't send them.
 
 ## Troubleshooting
 
-Run `shepherd check` first: it checks the queue's webhooks, the database, the Steam key, `hardcap` and the ranking roles.
+Run `shepherd check` first: it checks the queue's webhooks, the database, the Steam setup, `hardcap` and the ranking roles.
 
 | Symptom | Fix |
 | --- | --- |
-| Everyone is rejected for Steam | Set `steam_webApiKey`, or set `Requirements.Steam = false`. |
+| Everyone is rejected for Steam | Add `set sv_enforceSteamAuth true` to `server.cfg` and update FXServer to build 38004 or newer, or set `Requirements.Steam = false`. Players must have Steam running and, if FiveM asks, link their Steam account. |
 | Everyone is "not whitelisted" | The `Rankings` roles don't resolve. Check the shepherd-discord console for `role ... could not be resolved`, and check that `GuildId` is correct. |
 | Players get "could not verify your Discord roles" | Discord or shepherd-discord is unavailable, and `WhitelistRequired` is on (fail-closed by design). |
 | Players are rejected with "server full" instead of queueing | `hardcap` is still running. See installation step 4. |
 | Hostname keeps a queue prefix after a crash | Restart the resource, or reset `sv_hostname`. It is restored on a normal stop. |
 | `No such export ... in resource shepherd-discord` | Start `shepherd-discord` before `shepherd-queue`. |
+| `... need oxmysql: start oxmysql before this resource` | Add `ensure oxmysql` above `ensure shepherd-queue`, and check its `mysql_connection_string`. |
+| No outage alerts in Discord | Set `shepherd_queue_admin_webhook`. Without it, alerts only go to the console. |
+| Your bot gets `429 too_many_attempts` | That address sent too many wrong keys. Fix the key and wait `HttpApi.LockoutSeconds`, or restart the resource. |
+| No "Server restarts in ..." message | Only txAdmin's *scheduled* restarts are announced, and `TxAdmin.RestartWarning` must be `true`. |
 
 ## Testing
 
@@ -365,6 +396,8 @@ To check your setup on your own server:
 5. While queued, close FiveM and reconnect within 3 minutes, and confirm you are back in the same place (`queue list` shows `(disconnected, place held)` while you are away).
 6. Stop the resource while someone waits, and confirm they get the restart message and `hardcap` is running again.
 7. Run `shepherd check` and `queue reload`, and confirm both report no errors.
+8. With txAdmin, schedule a restart a few minutes ahead and confirm waiting players see "Server restarts in ... min." and the status board shows it.
+9. With `shepherd_queue_admin_webhook` set, briefly put a wrong bot token in `shepherd_discord_token` and restart shepherd-discord. After about 2 minutes the staff channel should get "Discord unreachable", and a recovery message once the right token is back.
 
 ## Migrating from Bad-DiscordQueue
 
@@ -393,6 +426,12 @@ Behaviour changes (bug fixes):
 - **Animation.** The waiting animation now actually advances.
 - **Busy loop.** The original read `sv_hostname` in a loop with no wait. It is now read once at start.
 - **Discord outage with whitelist.** Players are still rejected, but now with a "try again" message instead of the misleading "not whitelisted". Without a whitelist they queue at `DefaultPriority`, as before.
+
+## For developers
+
+- Type definitions for the exports are in `types/shepherd-queue.lua`. With the Lua language server (for example the sumneko Lua extension in VS Code) and this folder in your workspace, write `local queue = exports['shepherd-queue'] ---@type ShepherdQueue` to get autocomplete. FiveM doesn't load the file.
+- The code is split by job: `server/main.lua` holds the shared state, and `server/parts/` does the work (`admission`, `boards`, `persistence`, `integrations`, `commands`).
+- Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits and license
 

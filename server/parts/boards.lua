@@ -1,0 +1,261 @@
+Shepherd = Shepherd or {}
+Shepherd.QueueParts = Shepherd.QueueParts or {}
+
+local Util, Eta, StatusBoard, Webhook, Stats =
+    Shepherd.Util, Shepherd.Eta, Shepherd.StatusBoard, Shepherd.Webhook, Shepherd.Stats
+
+local GREEN, ORANGE, BLUE = 5763719, 15105570, 3447003
+
+local REASON_KEYS = {
+    whitelist = 'REASON_WHITELIST',
+    discord = 'REASON_DISCORD',
+    steam = 'REASON_STEAM',
+    license = 'REASON_LICENSE',
+    too_fast = 'REASON_TOO_FAST',
+    account_age = 'REASON_ACCOUNT_AGE',
+    vetoed = 'REASON_VETOED',
+    unavailable = 'REASON_UNAVAILABLE',
+}
+
+-- The hostname prefix, the public status board and the staff stats board.
+function Shepherd.QueueParts.boards(Q)
+    local settings, logger, t = Q.settings, Q.logger, Q.t
+
+    -- Hostname ---------------------------------------------------------------
+
+    local appliedHostname = Q.baseHostname
+
+    local function applyHostname(value)
+        if value ~= appliedHostname then
+            appliedHostname = value
+            SetConvar('sv_hostname', value)
+        end
+    end
+
+    function Q.restoreHostname()
+        applyHostname(Q.baseHostname)
+    end
+
+    if settings.hostname.enabled then
+        CreateThread(function()
+            while true do
+                Wait(settings.hostname.intervalMs)
+                local size = Q.queue:size()
+                if size > 0 then
+                    applyHostname(
+                        Util.template(settings.hostname.format, { QUEUE_SIZE = size, HOSTNAME = Q.baseHostname })
+                    )
+                else
+                    applyHostname(Q.baseHostname)
+                end
+            end
+        end)
+    end
+
+    -- Rendering --------------------------------------------------------------
+
+    local function serverName(configured)
+        if configured ~= '' then
+            return configured
+        end
+        return Util.truncate((Q.baseHostname:gsub('%^%d', '')), 200)
+    end
+
+    local function duration(seconds)
+        if not seconds then
+            return t('ADMIN_NONE')
+        end
+        return t('DURATION_VALUE', { MINUTES = seconds // 60, SECONDS = seconds % 60 })
+    end
+
+    local function renderStatus(state)
+        local hours = state.uptimeSeconds // 3600
+        local minutes = (state.uptimeSeconds % 3600) // 60
+        local status = state.restarting and t('STATUS_RESTARTING') or t('STATUS_ONLINE')
+        local description = status
+        if state.restartAt and not state.restarting then
+            description = description
+                .. '\n'
+                .. t('STATUS_RESTART_SOON', { TIME = ('<t:%d:R>'):format(state.restartAt) })
+        end
+        description = description
+            .. '\n'
+            .. t('STATUS_UPDATED', {
+                TIME = ('<t:%d:R>'):format(state.unixTime),
+                SECONDS = settings.statusBoard.intervalSeconds,
+            })
+        return {
+            title = serverName(settings.statusBoard.serverName),
+            description = description,
+            color = (state.restarting or state.restartAt) and ORANGE or GREEN,
+            fields = {
+                {
+                    name = t('STATUS_PLAYERS'),
+                    value = ('%d / %d'):format(state.players, state.maxPlayers),
+                    inline = true,
+                },
+                { name = t('STATUS_QUEUE'), value = tostring(state.queued), inline = true },
+                { name = t('STATUS_LOADING'), value = tostring(state.loading), inline = true },
+                { name = t('STATUS_WAIT'), value = state.wait, inline = true },
+                {
+                    name = t('STATUS_UPTIME'),
+                    value = t('STATUS_UPTIME_VALUE', { HOURS = hours, MINUTES = minutes }),
+                    inline = true,
+                },
+            },
+        }
+    end
+
+    local function renderStats(day, summary)
+        local s = day.stats
+        local hour, hourCount = s:busiestHour()
+        local rejected = {}
+        for reason, count in pairs(s.rejected) do
+            rejected[#rejected + 1] = ('%s %d'):format(t(REASON_KEYS[reason] or reason), count)
+        end
+        table.sort(rejected)
+        local function at(count, unixTime)
+            if not unixTime then
+                return tostring(count)
+            end
+            return t('ADMIN_PEAK_AT', { COUNT = count, TIME = ('<t:%d:t>'):format(unixTime) })
+        end
+        local name = serverName(settings.adminBoard.serverName)
+        return {
+            title = summary and t('ADMIN_SUMMARY_TITLE', { SERVER = name, DAY = s.day })
+                or t('ADMIN_TITLE', { SERVER = name }),
+            description = summary and nil or t('ADMIN_DAY', { DAY = s.day, TIME = ('<t:%d:R>'):format(day.unixTime) }),
+            color = BLUE,
+            fields = {
+                { name = t('ADMIN_PEAK_PLAYERS'), value = at(s.peakPlayers, s.peakPlayersAt), inline = true },
+                { name = t('ADMIN_UNIQUE'), value = tostring(s.uniqueCount), inline = true },
+                { name = t('ADMIN_ADMITTED'), value = tostring(s.admitted), inline = true },
+                { name = t('ADMIN_AVG_WAIT'), value = duration(s:averageWait()), inline = true },
+                {
+                    name = t('ADMIN_MAX_WAIT'),
+                    value = s.admitted > 0 and duration(s.waitMax) or t('ADMIN_NONE'),
+                    inline = true,
+                },
+                { name = t('ADMIN_PEAK_QUEUE'), value = at(s.peakQueue, s.peakQueueAt), inline = true },
+                {
+                    name = t('ADMIN_BUSIEST_HOUR'),
+                    value = hour and t('ADMIN_HOUR_VALUE', {
+                        FROM = ('%02d'):format(hour),
+                        TO = ('%02d'):format((hour + 1) % 24),
+                        COUNT = hourCount,
+                    }) or t('ADMIN_NONE'),
+                    inline = true,
+                },
+                { name = t('ADMIN_CRASHES'), value = tostring(s.crashes), inline = true },
+                { name = t('ADMIN_KICKS'), value = tostring(s.kicks), inline = true },
+                {
+                    name = t('ADMIN_REJECTED'),
+                    value = #rejected > 0 and table.concat(rejected, ', ') or t('ADMIN_NONE'),
+                    inline = false,
+                },
+            },
+        }
+    end
+
+    -- Boards -----------------------------------------------------------------
+
+    local function newBoard(boardSettings, convar, kind, render)
+        if not boardSettings.enabled then
+            return nil
+        end
+        local url = GetConvar(convar, '')
+        if not Webhook.isValidUrl(url) then
+            logger.warn(
+                ('%s is enabled but the %s convar is missing or not a Discord webhook URL'):format(kind, convar)
+            )
+            return nil
+        end
+        return StatusBoard.new({
+            url = url,
+            username = boardSettings.username,
+            kind = kind,
+            render = render,
+            logger = logger,
+            runtime = {
+                send = PerformHttpRequest,
+                json = json,
+                kvpGet = GetResourceKvpString,
+                kvpSet = SetResourceKvp,
+            },
+        })
+    end
+
+    local board = newBoard(settings.statusBoard, 'shepherd_queue_status_webhook', 'statusboard', renderStatus)
+    local adminBoard = newBoard(settings.adminBoard, 'shepherd_queue_admin_webhook', 'adminboard', function(day)
+        return renderStats(day, false)
+    end)
+
+    local function boardState(restarting)
+        local state = Q.serverState()
+        local size = Q.queue:size()
+        local now = GetGameTimer()
+        local minutes = Q.restartMinutes(now)
+        return {
+            restarting = restarting,
+            restartAt = minutes and os.time() + (Q.restartAt - now) // 1000 or nil,
+            players = state.players,
+            maxPlayers = state.maxClients,
+            queued = size,
+            loading = state.connecting,
+            wait = size == 0 and t('ETA_NONE') or Eta.format(Q.eta:estimateMs(size + 1, now), t),
+            uptimeSeconds = (now - Q.startedAt) // 1000,
+            unixTime = os.time(),
+        }
+    end
+
+    function Q.publishStatus()
+        if board then
+            board:publish(boardState(false))
+        end
+    end
+
+    function Q.publishRestarting()
+        if board then
+            board.busy = false
+            board:publish(boardState(true))
+        end
+    end
+
+    if board then
+        CreateThread(function()
+            Wait(2000)
+            while true do
+                board:publish(boardState(false))
+                Wait(settings.statusBoard.intervalSeconds * 1000)
+            end
+        end)
+    end
+
+    -- At midnight (server time) post the finished day as its own message and start a new day.
+    function Q.rollStatsDay()
+        if Q.stats.day == Q.today() then
+            return
+        end
+        if adminBoard and settings.adminBoard.dailySummary then
+            adminBoard:post(renderStats({ stats = Q.stats, unixTime = os.time() }, true))
+        end
+        Q.stats = Stats.new(Q.today())
+        Q.saveStats()
+    end
+
+    if adminBoard then
+        CreateThread(function()
+            Wait(3000)
+            local nextSave = 0
+            while true do
+                Q.rollStatsDay()
+                adminBoard:publish({ stats = Q.stats, unixTime = os.time() })
+                if GetGameTimer() >= nextSave then
+                    nextSave = GetGameTimer() + 5 * 60 * 1000
+                    Q.saveStats()
+                end
+                Wait(settings.adminBoard.intervalSeconds * 1000)
+            end
+        end)
+    end
+end

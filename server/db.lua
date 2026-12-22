@@ -17,8 +17,9 @@ Db.SQL = {
     )]],
     ping = 'SELECT 1',
     getPlaytime = 'SELECT `minutes` FROM `shepherd_queue_playtime` WHERE `license` = ?',
-    addPlaytime = 'INSERT INTO `shepherd_queue_playtime` (`license`, `minutes`) VALUES (?, ?) '
-        .. 'ON DUPLICATE KEY UPDATE `minutes` = `minutes` + ?',
+    -- Built per call with one (?, ?) per player; VALUES() works on MySQL and MariaDB.
+    addPlaytime = 'INSERT INTO `shepherd_queue_playtime` (`license`, `minutes`) VALUES %s '
+        .. 'ON DUPLICATE KEY UPDATE `minutes` = `minutes` + VALUES(`minutes`)',
     getState = 'SELECT `value`, `updated_at` FROM `shepherd_queue_state` WHERE `name` = ?',
     setState = 'INSERT INTO `shepherd_queue_state` (`name`, `value`, `updated_at`) VALUES (?, ?, ?) '
         .. 'ON DUPLICATE KEY UPDATE `value` = ?, `updated_at` = ?',
@@ -83,8 +84,19 @@ function Db:getPlaytime(license)
     return tonumber(minutes) or 0
 end
 
-function Db:addPlaytime(license, minutes)
-    return self:call('update', Db.SQL.addPlaytime, { license, minutes, minutes })
+local BATCH = 200
+
+-- rows: { { license, minutes }, ... }, saved in one query per 200 players.
+function Db:addPlaytime(rows)
+    for first = 1, #rows, BATCH do
+        local placeholders, params = {}, {}
+        for i = first, math.min(first + BATCH - 1, #rows) do
+            placeholders[#placeholders + 1] = '(?, ?)'
+            params[#params + 1] = rows[i][1]
+            params[#params + 1] = rows[i][2]
+        end
+        self:call('update', Db.SQL.addPlaytime:format(table.concat(placeholders, ', ')), params)
+    end
 end
 
 function Db:getState(name)

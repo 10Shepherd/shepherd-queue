@@ -1,9 +1,12 @@
 Shepherd = Shepherd or {}
 
+local Util = Shepherd.Util
+
 -- Read-only HTTP endpoints for your own Discord bot or website:
 --   GET http://<server>:30120/<resource>/status
 --   GET http://<server>:30120/<resource>/position/<discordId>
 -- Every request needs the header  Authorization: Bearer <shepherd_queue_api_key>
+-- An address that sends opts.maxBadKeys wrong keys within opts.lockoutMs is refused for opts.lockoutMs.
 local HttpApi = {}
 
 local function header(headers, name)
@@ -26,17 +29,75 @@ local function sameSecret(a, b)
     return diff == 0
 end
 
+-- '1.2.3.4:5678' -> '1.2.3.4', '[::1]:5678' -> '::1'
+function HttpApi.addressOf(request)
+    local address = tostring(request.address or '')
+    return address:match('^%[(.*)%]:%d+$') or address:match('^([^:]+):%d+$') or address
+end
+
 function HttpApi.handler(opts)
     local expected = 'Bearer ' .. opts.key
+    local maxBadKeys = opts.maxBadKeys or 5
+    local lockoutMs = opts.lockoutMs or 600000
+    local failures = {} -- address -> { times = { clock... }, lockedUntil }
+    local lastSweep = 0
+
+    local function sweep(now)
+        if now - lastSweep < 60000 then
+            return
+        end
+        lastSweep = now
+        for address, record in pairs(failures) do
+            local recent = (record.times[#record.times] or 0) > now - lockoutMs
+            if not recent and (record.lockedUntil or 0) <= now then
+                failures[address] = nil
+            end
+        end
+    end
+
+    local function noteFailure(address, now)
+        local record = failures[address] or { times = {} }
+        failures[address] = record
+        local times = {}
+        for _, at in ipairs(record.times) do
+            if at > now - lockoutMs then
+                times[#times + 1] = at
+            end
+        end
+        times[#times + 1] = now
+        record.times = times
+        if #times >= maxBadKeys then
+            record.lockedUntil = now + lockoutMs
+            record.times = {}
+            if opts.logger then
+                opts.logger.warn(
+                    ('HTTP API: %s sent %d wrong keys; refusing it for %d minutes'):format(
+                        Util.safeName(address),
+                        maxBadKeys,
+                        lockoutMs // 60000
+                    )
+                )
+            end
+        end
+    end
+
     return function(request, response)
         local function reply(status, body)
             response.writeHead(status, { ['Content-Type'] = 'application/json' })
             response.send(opts.json.encode(body))
         end
+        local now = opts.clock()
+        sweep(now)
+        local address = HttpApi.addressOf(request)
+        local record = failures[address]
+        if record and record.lockedUntil and record.lockedUntil > now then
+            return reply(429, { error = 'too_many_attempts' })
+        end
         if request.method ~= 'GET' then
             return reply(405, { error = 'method_not_allowed' })
         end
         if not sameSecret(header(request.headers, 'authorization') or '', expected) then
+            noteFailure(address, now)
             return reply(401, { error = 'unauthorized' })
         end
         local path = tostring(request.path or ''):gsub('%?.*$', '')

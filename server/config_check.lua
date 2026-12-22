@@ -102,6 +102,8 @@ function ConfigCheck.normalize(raw)
     local timePriority = type(raw.TimePriority) == 'table' and raw.TimePriority or {}
     local httpApi = type(raw.HttpApi) == 'table' and raw.HttpApi or {}
     local board = type(raw.StatusBoard) == 'table' and raw.StatusBoard or {}
+    local discordAlert = type(raw.DiscordAlert) == 'table' and raw.DiscordAlert or {}
+    local txAdmin = type(raw.TxAdmin) == 'table' and raw.TxAdmin or {}
     local grace = type(raw.QueueGrace) == 'table' and raw.QueueGrace or {}
     local playtime = type(raw.PlaytimePriority) == 'table' and raw.PlaytimePriority or {}
     local restart = type(raw.RestartPriority) == 'table' and raw.RestartPriority or {}
@@ -155,6 +157,15 @@ function ConfigCheck.normalize(raw)
         },
         httpApi = {
             enabled = bool(httpApi.Enabled, false),
+            maxBadKeys = math.floor(number(httpApi.MaxBadKeys, 5, 1, 100)),
+            lockoutMs = number(httpApi.LockoutSeconds, 600, 60, 86400) * 1000,
+        },
+        discordAlert = {
+            enabled = bool(discordAlert.Enabled, true),
+            afterMs = number(discordAlert.AfterSeconds, 120, 30, 3600) * 1000,
+        },
+        txAdmin = {
+            restartWarning = bool(txAdmin.RestartWarning, true),
         },
         statusBoard = {
             enabled = bool(board.Enabled, false),

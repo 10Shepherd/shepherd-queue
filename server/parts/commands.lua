@@ -1,0 +1,370 @@
+Shepherd = Shepherd or {}
+Shepherd.QueueParts = Shepherd.QueueParts or {}
+
+local Util, Priority, Webhook, Eta, HttpApi, Locale =
+    Shepherd.Util, Shepherd.Priority, Shepherd.Webhook, Shepherd.Eta, Shepherd.HttpApi, Shepherd.Locale
+
+-- Settings read once at start; changing them needs a resource restart.
+local RESTART_ONLY = {
+    'webhook.enabled',
+    'command',
+    'hostname.enabled',
+    'hostname.intervalMs',
+    'manageHardcap',
+    'httpApi',
+    'statusBoard.enabled',
+    'adminBoard.enabled',
+    'adminBoard.saveStats',
+    'playtime.enabled',
+    'restart.enabled',
+    'discordAlert.enabled',
+}
+
+local function settingAt(root, path)
+    local value = root
+    for part in path:gmatch('[^.]+') do
+        if type(value) ~= 'table' then
+            return nil
+        end
+        value = value[part]
+    end
+    return value
+end
+
+-- Staff command, config reload, health check, exports and the HTTP API.
+function Shepherd.QueueParts.commands(Q)
+    local settings, logger, t = Q.settings, Q.logger, Q.t
+    local queue = Q.queue
+
+    -- Config reload ----------------------------------------------------------------
+
+    local function reloadConfig()
+        local text = LoadResourceFile(Q.RESOURCE, 'config.lua')
+        if not text then
+            return { 'config.lua could not be read, nothing changed' }
+        end
+        local env = setmetatable({}, { __index = _G })
+        local chunk, loadErr = load(text, '@config.lua', 't', env)
+        local ok, runErr = false, loadErr
+        if chunk then
+            ok, runErr = pcall(chunk)
+        end
+        if not ok then
+            return { 'config.lua has an error, nothing changed: ' .. tostring(runErr) }
+        end
+        local fresh, freshErrors, freshWarnings = Shepherd.ConfigCheck.normalize(env.Config)
+        if #freshErrors > 0 then
+            local lines = { 'config.lua has errors, nothing changed:' }
+            for _, message in ipairs(freshErrors) do
+                lines[#lines + 1] = '  ' .. message
+            end
+            return lines
+        end
+        local restart = {}
+        for _, path in ipairs(RESTART_ONLY) do
+            if not Util.deepEqual(settingAt(settings, path), settingAt(fresh, path)) then
+                restart[#restart + 1] = path
+            end
+        end
+        Util.replaceInto(settings, fresh)
+        logger.debugEnabled = settings.debug
+        Q.attempts.maxHits, Q.attempts.windowMs = settings.rateLimit.maxAttempts, settings.rateLimit.windowMs
+        Q.locale = Locale.new(settings.locale, settings.messages)
+
+        local lines = { 'config.lua reloaded' }
+        for _, message in ipairs(freshWarnings) do
+            lines[#lines + 1] = 'warning: ' .. message
+        end
+        if #restart > 0 then
+            lines[#lines + 1] = 'these changes apply after a restart: ' .. table.concat(restart, ', ')
+        end
+        for _, line in ipairs(lines) do
+            logger.info(line)
+        end
+        return lines
+    end
+
+    exports('ReloadConfig', reloadConfig)
+
+    -- Health check (called by `shepherd check` in shepherd-discord) ------------------
+
+    local function httpStatus(url)
+        local pending = promise.new()
+        PerformHttpRequest(url, function(status)
+            pending:resolve(tonumber(status) or 0)
+        end, 'GET', '', {})
+        SetTimeout(10000, function()
+            pending:resolve(0)
+        end)
+        return Citizen.Await(pending)
+    end
+
+    exports('HealthCheck', function()
+        local lines = {}
+        local function add(level, text)
+            lines[#lines + 1] = { level = level, text = 'queue: ' .. text }
+        end
+
+        for _, rank in ipairs(Priority.resolveRankings(Q.discord, settings.rankings)) do
+            if not rank.roleId then
+                add('warn', ('ranking role %q was not found in the guild'):format(rank.role))
+            end
+        end
+        if #settings.rankings == 0 then
+            add('warn', 'Rankings is empty, so everyone gets DefaultPriority')
+        end
+        if settings.requireSteam then
+            for _, problem in ipairs(Util.steamProblems(GetConvar)) do
+                add(problem.level, problem.text)
+            end
+        end
+        if settings.manageHardcap and GetResourceState('hardcap') == 'started' then
+            add('warn', 'hardcap is still running and will bypass the queue; remove `ensure hardcap` from server.cfg')
+        end
+
+        local adminHook = settings.adminBoard.enabled or settings.discordAlert.enabled
+        for _, hook in ipairs({
+            { settings.webhook.enabled, 'queue webhook', 'shepherd_queue_webhook' },
+            { settings.statusBoard.enabled, 'status board', 'shepherd_queue_status_webhook' },
+            { adminHook, 'staff webhook', 'shepherd_queue_admin_webhook' },
+        }) do
+            if hook[1] then
+                local url = GetConvar(hook[3], '')
+                if url == '' and hook[3] == 'shepherd_queue_admin_webhook' and not settings.adminBoard.enabled then
+                    add('ok', 'Discord outage alerts go to the console only (no shepherd_queue_admin_webhook)')
+                elseif not Webhook.isValidUrl(url) then
+                    add('fail', ('%s: `set %s "..."` is missing or not a Discord webhook URL'):format(hook[2], hook[3]))
+                else
+                    local status = httpStatus(url)
+                    if status == 200 then
+                        add('ok', hook[2] .. ': webhook works')
+                    elseif status == 401 or status == 404 then
+                        add('fail', ('%s: Discord rejected the webhook (HTTP %d)'):format(hook[2], status))
+                    else
+                        add('warn', ('%s: could not verify the webhook (HTTP %s)'):format(hook[2], tostring(status)))
+                    end
+                end
+            end
+        end
+
+        if Q.needsDatabase() then
+            if not Q.db:available() then
+                add('fail', 'database features are on but oxmysql is not started')
+            elseif Q.db:ping() then
+                add('ok', 'database: oxmysql answers')
+            else
+                add('fail', 'database: oxmysql did not answer a test query; check mysql_connection_string')
+            end
+        end
+        if settings.httpApi.enabled and #GetConvar('shepherd_queue_api_key', '') < 16 then
+            add('fail', 'HttpApi is on but shepherd_queue_api_key is missing or shorter than 16 characters')
+        end
+        if
+            settings.command.enabled and not IsPrincipalAceAllowed('group.admin', 'command.' .. settings.command.name)
+        then
+            add(
+                'warn',
+                ('group.admin cannot use `%s` (add_ace group.admin command.%s allow)'):format(
+                    settings.command.name,
+                    settings.command.name
+                )
+            )
+        end
+        if not Q.locale.known then
+            add('warn', ('locale %q not found; using English'):format(settings.locale))
+        end
+        if #lines == 0 then
+            add('ok', 'no problems found')
+        end
+        return lines
+    end)
+
+    -- Staff command --------------------------------------------------------------------
+
+    local function findQueued(arg)
+        local list = queue:list()
+        local position = tostring(arg or ''):match('^#(%d+)$')
+        if position then
+            return list[tonumber(position)]
+        end
+        local id = tonumber(arg)
+        for _, entry in ipairs(list) do
+            if entry.source == id then
+                return entry
+            end
+        end
+        return nil
+    end
+
+    local function onQueueCommand(src, args)
+        local function reply(message)
+            if src == 0 then
+                print(message)
+            else
+                TriggerClientEvent('chat:addMessage', src, { args = { 'Queue', message } })
+            end
+        end
+        local staff = src == 0 and 'console' or Util.safeName(GetPlayerName(src) or src)
+        local name = settings.command.name
+        local action = tostring(args[1] or 'list'):lower()
+
+        if action == 'list' then
+            local now = GetGameTimer()
+            local list = queue:list()
+            reply(('%d waiting, %d loading in'):format(#list, Q.connectingCount()))
+            for position, entry in ipairs(list) do
+                reply(
+                    ('#%d  id %s  %s  priority %s  waiting %ds%s'):format(
+                        position,
+                        tostring(entry.source),
+                        entry.name,
+                        tostring(entry.base),
+                        (now - (entry.since or now)) // 1000,
+                        entry.goneAt and '  (disconnected, place held)' or ''
+                    )
+                )
+            end
+            return
+        end
+
+        if action == 'reload' then
+            for _, line in ipairs(reloadConfig()) do
+                reply(line)
+            end
+            return
+        end
+
+        if action == 'front' or action == 'kick' then
+            local entry = findQueued(args[2])
+            if not entry then
+                reply(
+                    ('no queued player matches %q; use the id or #position from /%s list'):format(
+                        tostring(args[2]),
+                        name
+                    )
+                )
+                return
+            end
+            if action == 'front' then
+                queue:moveToFront(entry.key)
+                logger.info(('%s moved %s to the front of the queue'):format(staff, entry.name))
+                reply(('%s is now at the front of the queue'):format(entry.name))
+            else
+                local reason = Util.truncate(table.concat(args, ' ', 3), 200)
+                queue:remove(entry.key)
+                Q.settle(entry.key, 'kicked', reason ~= '' and reason or nil)
+                Q.stats.kicks = Q.stats.kicks + 1
+                logger.info(('%s removed %s from the queue'):format(staff, entry.name))
+                Q.notify('removed', 'KICKED', entry.name)
+                Q.left(entry, 'kicked')
+                reply(('%s was removed from the queue'):format(entry.name))
+            end
+            Q.updateDisplays()
+            return
+        end
+
+        reply(
+            ('usage: %s list | %s front <id or #position> | %s kick <id or #position> [reason] | %s reload'):format(
+                name,
+                name,
+                name,
+                name
+            )
+        )
+    end
+
+    if settings.command.enabled then
+        RegisterCommand(settings.command.name, onQueueCommand, true)
+    end
+
+    -- Exports ----------------------------------------------------------------------------
+
+    exports('GetQueueList', function()
+        local now = GetGameTimer()
+        local out = {}
+        for position, entry in ipairs(queue:list()) do
+            out[position] = {
+                position = position,
+                source = entry.source,
+                name = entry.name,
+                priority = entry.base,
+                waitingSeconds = (now - (entry.since or now)) // 1000,
+                disconnected = entry.goneAt ~= nil,
+            }
+        end
+        return out
+    end)
+
+    exports('GetQueueSize', function()
+        return queue:size()
+    end)
+
+    exports('GetQueuePosition', function(src)
+        local id = tonumber(src)
+        local license = id and Util.findIdentifier(GetPlayerIdentifiers(id), 'license')
+        return license and queue:position(license) or nil
+    end)
+
+    exports('GetConnectingCount', function()
+        return Q.connectingCount()
+    end)
+
+    exports('GetPlaytimeMinutes', function(src)
+        local id = tonumber(src)
+        local license = id and Util.findIdentifier(GetPlayerIdentifiers(id), 'license')
+        if not license or not Q.dbReady then
+            return nil
+        end
+        local minutes = Q.loadPlaytime(license)
+        local session = Q.sessions[license]
+        if session then
+            minutes = minutes + (GetGameTimer() - session.flushedAt) // 60000
+        end
+        return minutes
+    end)
+
+    -- HTTP API ---------------------------------------------------------------------------
+
+    local key = GetConvar('shepherd_queue_api_key', '')
+    if not settings.httpApi.enabled then
+        return
+    end
+    if #key < 16 then
+        logger.warn('HttpApi.Enabled is true but shepherd_queue_api_key is missing or shorter than 16 characters')
+        return
+    end
+    SetHttpHandler(HttpApi.handler({
+        key = key,
+        json = json,
+        clock = GetGameTimer,
+        logger = logger,
+        maxBadKeys = settings.httpApi.maxBadKeys,
+        lockoutMs = settings.httpApi.lockoutMs,
+        status = function()
+            local state = Q.serverState()
+            return {
+                queued = queue:size(),
+                loading = state.connecting,
+                players = state.players,
+                maxPlayers = state.maxClients,
+            }
+        end,
+        position = function(discordId)
+            local now = GetGameTimer()
+            for position, entry in ipairs(queue:list()) do
+                if entry.discordId == discordId then
+                    local waitMs = Q.eta:estimateMs(position, now)
+                    return {
+                        queued = true,
+                        position = position,
+                        size = queue:size(),
+                        eta = Eta.format(waitMs, t),
+                        etaSeconds = waitMs and math.floor(waitMs / 1000) or nil,
+                    }
+                end
+            end
+            return { queued = false }
+        end,
+    }))
+    logger.info(('HTTP API enabled at /%s/status and /%s/position/<discordId>'):format(Q.RESOURCE, Q.RESOURCE))
+end

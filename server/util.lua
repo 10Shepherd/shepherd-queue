@@ -94,6 +94,30 @@ function Util.replaceInto(dst, src)
     end
 end
 
+-- Requirements.Steam problems since FiveM's Steam authentication update (steam_webApiKey is deprecated).
+-- Returns a list of { level, text }.
+function Util.steamProblems(getConvar)
+    local problems = {}
+    local enforced = tostring(getConvar('sv_enforceSteamAuth', 'false')):lower()
+    if enforced ~= 'true' and enforced ~= '1' then
+        problems[#problems + 1] = {
+            level = 'fail',
+            text = 'Requirements.Steam is on but `set sv_enforceSteamAuth true` is missing from server.cfg, '
+                .. 'so players may have no steam: identifier and be rejected',
+        }
+    end
+    local build = tonumber(tostring(getConvar('version', '')):match('v%d+%.%d+%.%d+%.(%d+)'))
+    if build and build < 38004 then
+        problems[#problems + 1] = {
+            level = 'fail',
+            text = ('FXServer build %d is older than 38004, which Steam authentication needs; update the server artifact'):format(
+                build
+            ),
+        }
+    end
+    return problems
+end
+
 function Util.newLogger(prefix, debugEnabled)
     local logger = { debugEnabled = debugEnabled == true }
     local function emit(level, color, message)
