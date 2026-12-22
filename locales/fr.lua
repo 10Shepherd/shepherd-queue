@@ -1,0 +1,45 @@
+Shepherd = Shepherd or {}
+Shepherd.Locales = Shepherd.Locales or {}
+
+Shepherd.Locales.fr = {
+    MSG_CONNECTING = "Tu es dans la file d'attente [{QUEUE_NUM}/{QUEUE_MAX}] (attente : {QUEUE_ETA}) : ",
+    MSG_CONNECTED = "C'est ton tour ! Connexion en cours...",
+    MSG_DISCORD_REQUIRED = "Ton Discord n'a pas été détecté. Discord est obligatoire sur ce serveur.",
+    MSG_STEAM_REQUIRED = "Ton Steam n'a pas été détecté. Steam est obligatoire sur ce serveur.",
+    MSG_LICENSE_REQUIRED = "Ta licence Rockstar n'a pas été détectée. Redémarre FiveM.",
+    MSG_NOT_WHITELISTED = "Tu n'as aucun rôle Discord autorisé sur ce serveur.",
+    MSG_DISCORD_UNAVAILABLE = "Nous n'avons pas pu vérifier tes rôles Discord. Réessaie dans une minute.",
+    MSG_SUPERSEDED = "Tu t'es reconnecté depuis une autre session ; cette tentative a été annulée.",
+    MSG_RESTARTING = "La file d'attente redémarre. Reconnecte-toi.",
+    MSG_CRASH_PRIORITY = 'Bon retour ! Tu as la priorité après crash [{QUEUE_NUM}/{QUEUE_MAX}] : ',
+    MSG_BOOSTER = "Merci pour le boost ! Tu es dans la file d'attente [{QUEUE_NUM}/{QUEUE_MAX}] (attente : {QUEUE_ETA}) : ",
+    MSG_KICKED = "Tu as été retiré de la file d'attente par le staff.",
+    MSG_TOO_FAST = 'Tu te reconnectes trop vite. Attends {SECONDS} secondes.',
+    MSG_CHECKING = 'Vérification de tes informations...',
+    MSG_REJECTED = 'Tu ne peux pas rejoindre ce serveur pour le moment.',
+
+    ETA_ESTIMATING = 'calcul en cours',
+    ETA_UNDER_MINUTE = "moins d'une minute",
+    ETA_MINUTES = 'environ {MINUTES} min',
+    ETA_NONE = "pas d'attente",
+
+    WEBHOOK_PLAYER = 'Le joueur **{NAME}** {DETAIL}',
+    WEBHOOK_QUEUED_TITLE = "Joueur en file d'attente",
+    WEBHOOK_QUEUED = "a été ajouté à la file d'attente.",
+    WEBHOOK_ADMITTED_TITLE = 'Joueur admis',
+    WEBHOOK_ADMITTED = 'peut maintenant rejoindre.',
+    WEBHOOK_LEFT_TITLE = "File d'attente quittée",
+    WEBHOOK_LEFT = "a quitté la file d'attente.",
+    WEBHOOK_KICKED_TITLE = "Retiré de la file d'attente",
+    WEBHOOK_KICKED = "a été retiré de la file d'attente par le staff.",
+
+    STATUS_ONLINE = '🟢 En ligne',
+    STATUS_RESTARTING = '🟠 Redémarrage',
+    STATUS_PLAYERS = 'Joueurs',
+    STATUS_QUEUE = "En file d'attente",
+    STATUS_LOADING = 'En chargement',
+    STATUS_WAIT = 'Attente estimée',
+    STATUS_UPTIME = 'En ligne depuis',
+    STATUS_UPTIME_VALUE = '{HOURS} h {MINUTES} min',
+    STATUS_UPDATED = 'Mis à jour {TIME} · toutes les {SECONDS} s',
+}

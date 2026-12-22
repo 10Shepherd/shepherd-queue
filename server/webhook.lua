@@ -22,6 +22,7 @@ function Webhook.new(opts)
     local self = setmetatable({
         url = opts.url,
         username = opts.username,
+        playerLine = opts.playerLine,
         logger = opts.logger,
         rt = opts.runtime,
         backlog = {},
@@ -37,7 +38,10 @@ function Webhook:payload(kind, title, playerName, detail)
         embeds = {
             {
                 title = title,
-                description = ('Player **%s** %s'):format(Util.escapeMarkdown(playerName or 'unknown'), detail),
+                description = Util.template(
+                    self.playerLine,
+                    { NAME = Util.escapeMarkdown(playerName or 'unknown'), DETAIL = detail }
+                ),
                 color = COLORS[kind] or COLORS.info,
             },
         },

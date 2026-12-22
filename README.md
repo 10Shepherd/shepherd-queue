@@ -1,5 +1,7 @@
 # shepherd-queue
 
+[![Lint](https://github.com/10Shepherd/shepherd-queue/actions/workflows/lint.yml/badge.svg)](https://github.com/10Shepherd/shepherd-queue/actions/workflows/lint.yml)
+
 A connection queue for FiveM. Players wait in a deterministic line, ordered by the priority of their Discord roles, and are admitted as slots free up.
 
 This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQueue) by JaredScar. It is an independent rewrite. It is **not** official, and it is not endorsed by or affiliated with the original author. See [Credits and license](#credits-and-license).
@@ -21,6 +23,11 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **Wait estimate.** The waiting message can show `{QUEUE_ETA}`, worked out from how fast players have recently been let in.
 - **Staff command.** `/queue list`, `/queue front <player>` and `/queue kick <player> [reason]`, restricted by ACE.
 - **Integration.** Other resources can veto a connection (for bans or custom whitelists), and are told when players are queued, admitted or leave.
+- **Reconnect rate limit.** A player who reconnects more than 5 times a minute is asked to wait, so reconnect spam can't flood Discord lookups.
+- **Time-based priority** (optional). Every minute waited improves a player's place a little, so low ranks aren't stuck forever on a busy server.
+- **HTTP API for your Discord bot** (optional). Read-only, key-protected endpoints that tell your own bot a player's queue position and wait, for example for a `/queue` slash command.
+- **Status board** (optional). One Discord message, edited every minute, showing whether the server is online, players, queue size, players loading in, the estimated wait and uptime.
+- **Translations.** Every message comes in English, German, French and Spanish, and you can add your own language.
 - **Update notice** (optional, on by default). At start it asks GitHub once whether a newer release exists and logs a line if so.
 - **Crash priority.** A player whose game crashes gets boosted priority for 10 minutes, once. Crashes, "stopped working" errors and timeouts count; quitting, kicks and server restarts don't.
 - **Optional extras.**
@@ -59,11 +66,22 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
    ```cfg
    add_ace group.admin command.queue allow
    ```
+7. Optional, for the status board: create a webhook in the channel where the board should appear (Channel settings → Integrations → Webhooks), set `StatusBoard.Enabled = true`, and add the URL:
+
+   ```cfg
+   set shepherd_queue_status_webhook "https://discord.com/api/webhooks/<id>/<token>"
+   ```
+8. Optional, for the HTTP API: set `HttpApi.Enabled = true` and a long random key (at least 16 characters, kept secret):
+
+   ```cfg
+   set shepherd_queue_api_key "change-me-to-a-long-random-string"
+   ```
 
 ## Configuration
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `Locale` | `'en'` | Language for all messages: `en`, `de`, `fr`, `es`, or one you add. See [Languages](#languages). |
 | `DefaultPriority` | `500000` | Priority for players without a ranked role. Lower numbers go first. |
 | `MaxConnecting` | `1` | How many admitted players may be loading in at the same time. |
 | `ConnectingTimeoutSeconds` | `180` | An admitted player who hasn't joined by then frees their slot. |
@@ -77,15 +95,19 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `BoosterPriority.Enabled` / `.Priority` | `false`, `300` | Priority for Discord server boosters, used if it beats their own rank. They see `MSG_BOOSTER`. |
 | `AdminCommand.Enabled` / `.Name` | `true`, `'queue'` | Staff command. It is restricted: grant `command.<Name>` with `add_ace`. |
 | `UpdateCheck` | `true` | At start, ask GitHub once for the latest release and log if it is newer. |
+| `ConnectRateLimit.Enabled` / `.MaxAttempts` / `.WindowSeconds` | `true`, `5`, `60` | Connection attempts allowed per Rockstar license per window. Extra attempts see `MSG_TOO_FAST`. |
+| `TimePriority.Enabled` / `.PointsPerMinute` / `.MaxBonus` | `false`, `10`, `0` | Each full minute waited lowers the player's priority number by `PointsPerMinute`, up to `MaxBonus` (`0` = no cap). Staff moves (`queue front`) always stay first. |
+| `HttpApi.Enabled` | `false` | Turn on the bot endpoints. Needs the `shepherd_queue_api_key` convar. |
 | `CrashPriority.Enabled` / `.WindowSeconds` / `.Priority` / `.Reasons` | `true`, `600`, `10`, `{ 'crash', 'stopped working', 'timed out' }` | Boost for players who crashed (see below). |
 | `Webhook.Enabled` / `.Username` | `false`, `'Queue'` | Post events to the `shepherd_queue_webhook` convar URL. |
 | `Debug` | `false` | Extra logging. |
 | `Displays.Prefix` | `'[Queue]'` | Prefix for every message. |
 | `Displays.ConnectingLoop` | sheep frames | Animation appended to the waiting message. |
-| `Displays.Messages.*` | see `config.lua` | `MSG_CONNECTING`, `MSG_CONNECTED`, `MSG_DISCORD_REQUIRED`, `MSG_STEAM_REQUIRED`, `MSG_LICENSE_REQUIRED`, `MSG_NOT_WHITELISTED`, `MSG_DISCORD_UNAVAILABLE`, `MSG_SUPERSEDED`, `MSG_RESTARTING`, `MSG_CRASH_PRIORITY`, `MSG_BOOSTER`, `MSG_KICKED`. |
+| `Displays.Messages` | `{}` | Overrides any text from the chosen locale, by key, for example `MSG_CONNECTED = 'Loading you in...'`. The keys are in `locales/en.lua`. |
+| `StatusBoard.Enabled` / `.IntervalSeconds` / `.ServerName` / `.Username` | `false`, `60`, `''`, `'Server status'` | The Discord status board (see below). `IntervalSeconds` is at least 30. An empty `ServerName` uses `sv_hostname` without colour codes. |
 | `Rankings` | example | `{ role = 'ID, alias or role name', priority = n, message = 'optional' }`. |
 
-Messages support `{QUEUE_NUM}` (the player's position), `{QUEUE_MAX}` (the queue length) and `{QUEUE_ETA}` (the estimated wait: `estimating`, `under a minute` or `about N min`). The estimate uses the spacing of the last 10 admissions from the past 15 minutes, so it shows `estimating` until two players have been let in.
+The messages themselves are in `locales/<Locale>.lua`. Messages support `{QUEUE_NUM}` (the player's position), `{QUEUE_MAX}` (the queue length) and `{QUEUE_ETA}` (the estimated wait: `estimating`, `under a minute` or `about N min`). The estimate uses the spacing of the last 10 admissions from the past 15 minutes, so it shows `estimating` until two players have been let in.
 
 The original map form `Rankings = { ['roleId'] = { priority, message } }` is still accepted. A renamed key from the original config produces a warning that names its replacement.
 
@@ -147,6 +169,55 @@ end)
 
 The resource registers **no net events**. It listens to the standard server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`.
 
+## Status board
+
+With `StatusBoard.Enabled = true` and the `shepherd_queue_status_webhook` convar set, the queue posts one message to that channel and then edits it every `IntervalSeconds`:
+
+```
+Flock RP
+🟢 Online
+Last updated 1 minute ago · refreshes every 60s
+
+Players 48 / 48    In queue 6    Loading in 1
+Estimated wait about 4 min    Uptime 3h 12m
+```
+
+- **One message, edited in place.** The message ID is stored with FiveM's resource KVP, so restarts keep editing the same message. If someone deletes it, a new one is posted on the next update.
+- **Restarts.** On a normal resource stop the board switches to "🟠 Restarting".
+- **Crashes and outages.** If the server crashes or loses its connection, nothing can update the board. The "Last updated" time is a Discord timestamp that keeps counting up ("5 minutes ago"), so anyone can see it's stale.
+- **Estimated wait** is the wait for someone joining now, using the same estimate as the queue message. It shows "no wait" when the queue is empty.
+- **No player names** are shown, because the channel may be public.
+
+One edit a minute is far below Discord's webhook rate limits.
+
+## HTTP API for a Discord bot
+
+FiveM can't receive Discord slash commands itself, so your own bot asks the server instead. With `HttpApi.Enabled = true` and the `shepherd_queue_api_key` convar set, the resource answers read-only `GET` requests on the server's normal port:
+
+| Request | Answer |
+| --- | --- |
+| `GET /shepherd-queue/status` | `{ "queued": 3, "loading": 1, "players": 48, "maxPlayers": 48 }` |
+| `GET /shepherd-queue/position/<discordId>` | `{ "queued": true, "position": 2, "size": 3, "eta": "about 4 min", "etaSeconds": 230 }`, or `{ "queued": false }` |
+
+Every request needs `Authorization: Bearer <key>`. Anything else gets `401`, and other methods or paths get `405` or `404`.
+
+```sh
+curl -H "Authorization: Bearer $KEY" http://your-server:30120/shepherd-queue/position/111111111111111111
+```
+
+A discord.js slash command could reply like this:
+
+```js
+const res = await fetch(`http://your-server:30120/shepherd-queue/position/${interaction.user.id}`, {
+  headers: { Authorization: `Bearer ${process.env.QUEUE_API_KEY}` },
+});
+const q = await res.json();
+await interaction.reply({
+  content: q.queued ? `You are #${q.position} of ${q.size} (wait: ${q.eta}).` : 'You are not in the queue.',
+  ephemeral: true,
+});
+```
+
 ## How admission works
 
 Once per second the scheduler does four things:
@@ -154,7 +225,8 @@ Once per second the scheduler does four things:
 1. It removes queue entries whose player has gone.
 2. It releases loading slots for players who left or timed out.
 3. It works out the free slots (`maxClients − joinedPlayers − loading`) and the load-in budget (`MaxConnecting − loading`).
-4. It admits players from the front of the queue until either runs out. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
+4. With `TimePriority`, it first re-sorts the queue using each player's rank priority minus their waiting bonus.
+5. It admits players from the front of the queue until either runs out. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
 
 An admitted player stays "loading" until `playerJoining` fires for their license. A new arrival is considered immediately, so there is no one-second delay when a slot is free.
 
@@ -172,12 +244,30 @@ When a player who was **in the game** disconnects, the queue checks FiveM's drop
 
 The console logs `<name> crashed; crash priority for 10 minutes` when a crash is detected. To check your server's exact drop-reason wording, set `Debug = true`: every in-game drop is then logged as `<name> dropped: <reason>`. Add any extra wording you see to `Reasons`.
 
+## Languages
+
+All player-facing text lives in `locales/`: English (`en`), German (`de`), French (`fr`) and Spanish (`es`). Pick one with `Locale` in `config.lua`. An unknown code falls back to English, with a warning in the console. Webhook posts and the status board are translated too; console logs and staff command output stay in English.
+
+The German, French and Spanish files were written without a native speaker's review. Corrections are welcome.
+
+To add a language:
+
+1. Copy `locales/en.lua` to `locales/<code>.lua`, for example `locales/pt.lua`.
+2. Change `Shepherd.Locales.en` to `Shepherd.Locales.pt` and translate the text. Keep every `{PLACEHOLDER}` and `^` colour code as it is.
+3. Add `'locales/pt.lua',` to `server_scripts` in `fxmanifest.lua`, next to the other locales.
+4. Set `Locale = 'pt'`.
+
+Any key you leave out falls back to English.
+
 ## Security notes
 
 - The webhook URL is a secret. It is read only from the `shepherd_queue_webhook` convar (set with `set`, not `setr` or `sets`), and it must be a `discord.com` webhook URL.
 - Player names in webhook posts are escaped, and `allowed_mentions` is empty, so a player called `@everyone` pings nobody.
 - No client code. The original client-sent `DiscordQueue:Activated` event, which any client could fire, is replaced by the server's own `playerJoining` event.
 - The staff command is registered as restricted, so only principals you grant `command.queue` can use it.
+- The HTTP API is off by default. It only reads, needs the secret key on every request (compared in constant time), and reveals nothing but queue counts and the position for a Discord ID. It's served on the public game port, so use a long random key, and don't paste it into client-side code.
+- The reconnect rate limit is keyed by Rockstar license, so one player can't use it to lock out another.
+- The status board webhook URL is a secret like the others. It is read only from the `shepherd_queue_status_webhook` convar, must be a `discord.com` webhook URL, and the board never mentions or pings anyone.
 - The update check (`UpdateCheck`) sends one anonymous `GET` to `api.github.com` at start. It sends no server or player data, and it can be turned off.
 - Identifiers come only from FiveM, matched by exact prefix: `license:` never matches `license2:`.
 
@@ -215,7 +305,7 @@ To check your setup on your own server:
 | `CheckForGhostUsers` | Removed. Checks run every second. |
 | `HostDisplayQueue` | `Hostname.Enabled`. The format is now configurable; the default is `[N in queue] name` instead of `[N/N+1] name`. |
 | `onlyActiveWhenFull` | `OnlyActiveWhenFull` |
-| `Requirements`, `WhitelistRequired`, `Debug`, `Displays` | Same names, with extra `Displays.Messages` entries. |
+| `Requirements`, `WhitelistRequired`, `Debug`, `Displays` | Same names. `Displays.Messages` now only holds overrides; the default text moved to `locales/`. |
 | `Webhook = 'url'` | `Webhook.Enabled = true` plus `set shepherd_queue_webhook "url"` |
 | `Rankings = { ['role'] = { prio, msg } }` | Same form accepted. The list form `{ role, priority, message }` is preferred. |
 | `DiscordQueue:Activated` net event + `client.lua` | **Removed.** The server uses `playerJoining`. |

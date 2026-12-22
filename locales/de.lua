@@ -1,0 +1,45 @@
+Shepherd = Shepherd or {}
+Shepherd.Locales = Shepherd.Locales or {}
+
+Shepherd.Locales.de = {
+    MSG_CONNECTING = 'Du bist in der Warteschlange [{QUEUE_NUM}/{QUEUE_MAX}] (Wartezeit: {QUEUE_ETA}): ',
+    MSG_CONNECTED = 'Du bist dran! Verbindung wird hergestellt...',
+    MSG_DISCORD_REQUIRED = 'Dein Discord wurde nicht erkannt. Discord ist auf diesem Server erforderlich.',
+    MSG_STEAM_REQUIRED = 'Dein Steam wurde nicht erkannt. Steam ist auf diesem Server erforderlich.',
+    MSG_LICENSE_REQUIRED = 'Deine Rockstar-Lizenz wurde nicht erkannt. Bitte starte FiveM neu.',
+    MSG_NOT_WHITELISTED = 'Du hast keine Discord-Rolle, die für diesen Server freigeschaltet ist.',
+    MSG_DISCORD_UNAVAILABLE = 'Wir konnten deine Discord-Rollen gerade nicht prüfen. Bitte versuche es in einer Minute erneut.',
+    MSG_SUPERSEDED = 'Du hast dich aus einer anderen Sitzung erneut verbunden; dieser Versuch wurde abgebrochen.',
+    MSG_RESTARTING = 'Die Warteschlange wird neu gestartet. Bitte verbinde dich erneut.',
+    MSG_CRASH_PRIORITY = 'Willkommen zurück! Du hast Absturz-Priorität [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_BOOSTER = 'Danke fürs Boosten! Du bist in der Warteschlange [{QUEUE_NUM}/{QUEUE_MAX}] (Wartezeit: {QUEUE_ETA}): ',
+    MSG_KICKED = 'Du wurdest vom Team aus der Warteschlange entfernt.',
+    MSG_TOO_FAST = 'Du verbindest dich zu schnell neu. Bitte warte {SECONDS} Sekunden.',
+    MSG_CHECKING = 'Deine Daten werden geprüft...',
+    MSG_REJECTED = 'Du kannst diesem Server gerade nicht beitreten.',
+
+    ETA_ESTIMATING = 'wird berechnet',
+    ETA_UNDER_MINUTE = 'unter einer Minute',
+    ETA_MINUTES = 'etwa {MINUTES} Min.',
+    ETA_NONE = 'keine Wartezeit',
+
+    WEBHOOK_PLAYER = 'Spieler **{NAME}** {DETAIL}',
+    WEBHOOK_QUEUED_TITLE = 'Spieler in der Warteschlange',
+    WEBHOOK_QUEUED = 'wurde zur Warteschlange hinzugefügt.',
+    WEBHOOK_ADMITTED_TITLE = 'Spieler zugelassen',
+    WEBHOOK_ADMITTED = 'darf jetzt beitreten.',
+    WEBHOOK_LEFT_TITLE = 'Warteschlange verlassen',
+    WEBHOOK_LEFT = 'hat die Warteschlange verlassen.',
+    WEBHOOK_KICKED_TITLE = 'Aus der Warteschlange entfernt',
+    WEBHOOK_KICKED = 'wurde vom Team aus der Warteschlange entfernt.',
+
+    STATUS_ONLINE = '🟢 Online',
+    STATUS_RESTARTING = '🟠 Neustart',
+    STATUS_PLAYERS = 'Spieler',
+    STATUS_QUEUE = 'In der Warteschlange',
+    STATUS_LOADING = 'Lädt',
+    STATUS_WAIT = 'Geschätzte Wartezeit',
+    STATUS_UPTIME = 'Laufzeit',
+    STATUS_UPTIME_VALUE = '{HOURS} Std. {MINUTES} Min.',
+    STATUS_UPDATED = 'Zuletzt aktualisiert {TIME} · alle {SECONDS} s',
+}

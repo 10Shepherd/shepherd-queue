@@ -31,15 +31,15 @@ function Eta:estimateMs(position, now)
     return math.max(0, position * spacing - (now - list[#list]))
 end
 
-function Eta.format(ms)
+function Eta.format(ms, t)
     if ms == nil then
-        return 'estimating'
+        return t('ETA_ESTIMATING')
     end
     local minutes = math.ceil(ms / 60000)
     if minutes <= 1 then
-        return 'under a minute'
+        return t('ETA_UNDER_MINUTE')
     end
-    return ('about %d min'):format(minutes)
+    return t('ETA_MINUTES', { MINUTES = minutes })
 end
 
 Shepherd.Eta = Eta

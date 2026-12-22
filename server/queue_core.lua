@@ -43,8 +43,9 @@ function QueueCore:upsert(key, data)
         entry.source = data.source
         entry.name = data.name
         entry.message = data.message
-        if not entry.pinned and entry.priority ~= data.priority then
+        if not entry.pinned and entry.base ~= data.priority then
             self:removeFromOrder(entry)
+            entry.base = data.priority
             entry.priority = data.priority
             self:insertSorted(entry)
         end
@@ -56,7 +57,8 @@ function QueueCore:upsert(key, data)
         key = key,
         seq = self.seq,
         source = data.source,
-        priority = data.priority,
+        base = data.priority, -- the rank priority
+        priority = data.priority, -- what the queue sorts by (base minus any waiting bonus)
         message = data.message,
         name = data.name,
     }
@@ -72,15 +74,22 @@ function QueueCore:moveToFront(key)
         return false
     end
     self:removeFromOrder(entry)
-    local head = self.order[1]
-    if head and head.priority < entry.priority then
-        entry.priority = head.priority
-    end
+    entry.priority = -math.huge
     self.frontSeq = self.frontSeq - 1
     entry.seq = self.frontSeq
     entry.pinned = true
     self:insertSorted(entry)
     return true
+end
+
+-- Recompute sort priorities (e.g. a waiting bonus); pinned entries stay at the front.
+function QueueCore:reprioritize(effective)
+    for _, entry in ipairs(self.order) do
+        if not entry.pinned then
+            entry.priority = effective(entry)
+        end
+    end
+    table.sort(self.order, before)
 end
 
 function QueueCore:get(key)
@@ -149,7 +158,7 @@ function QueueCore.pickAdmissions(state, entries, reserved)
         if free <= 0 or budget <= 0 then
             break
         end
-        if free >= QueueCore.slotsNeeded(entry.priority, reserved) then
+        if free >= QueueCore.slotsNeeded(entry.base or entry.priority, reserved) then
             picked[#picked + 1] = entry
             free = free - 1
             budget = budget - 1

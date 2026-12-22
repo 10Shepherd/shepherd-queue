@@ -1,6 +1,8 @@
 -- Optional webhook goes in server.cfg, not here: set shepherd_queue_webhook "URL" (use set, not setr/sets)
 
 Config = {
+    Locale = 'en', -- en, de, fr, es; add your own in locales/ and list it in fxmanifest.lua
+
     DefaultPriority = 500000, -- lower = served first
     MaxConnecting = 1,
     ConnectingTimeoutSeconds = 180,
@@ -42,6 +44,35 @@ Config = {
 
     UpdateCheck = true, -- log when a newer GitHub release exists
 
+    -- Reject players who reconnect more than MaxAttempts times in WindowSeconds.
+    ConnectRateLimit = {
+        Enabled = true,
+        MaxAttempts = 5,
+        WindowSeconds = 60,
+    },
+
+    -- Each minute waited lowers a player's priority number by PointsPerMinute (MaxBonus 0 = no cap).
+    TimePriority = {
+        Enabled = false,
+        PointsPerMinute = 10,
+        MaxBonus = 0,
+    },
+
+    -- Read-only queue lookups for your own Discord bot. Key goes in server.cfg:
+    -- set shepherd_queue_api_key "a long random string"
+    HttpApi = {
+        Enabled = false,
+    },
+
+    -- One Discord message edited every IntervalSeconds with players, queue and wait. Webhook in server.cfg:
+    -- set shepherd_queue_status_webhook "URL"
+    StatusBoard = {
+        Enabled = false,
+        IntervalSeconds = 60, -- minimum 30
+        ServerName = '', -- '' = sv_hostname
+        Username = 'Server status',
+    },
+
     -- Cleared by a server restart.
     CrashPriority = {
         Enabled = true,
@@ -63,20 +94,9 @@ Config = {
             '🐑🌿🐑🌿🐑🌿',
             '🌿🐑🌿🐑🌿🐑',
         },
-        Messages = {
-            MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
-            MSG_CONNECTED = 'You are up! Connecting now...',
-            MSG_DISCORD_REQUIRED = 'Your Discord was not detected. Discord is required to play on this server.',
-            MSG_STEAM_REQUIRED = 'Your Steam was not detected. Steam is required to play on this server.',
-            MSG_LICENSE_REQUIRED = 'Your Rockstar license was not detected. Please restart FiveM.',
-            MSG_NOT_WHITELISTED = 'You do not have a Discord role that is whitelisted for this server.',
-            MSG_DISCORD_UNAVAILABLE = 'We could not verify your Discord roles right now. Please try again in a minute.',
-            MSG_SUPERSEDED = 'You connected again from another session; this attempt was cancelled.',
-            MSG_RESTARTING = 'The queue is restarting. Please reconnect.',
-            MSG_CRASH_PRIORITY = 'Welcome back! You have crash priority [{QUEUE_NUM}/{QUEUE_MAX}]: ',
-            MSG_BOOSTER = 'Thanks for boosting! You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
-            MSG_KICKED = 'You were removed from the queue by staff.',
-        },
+        -- Override any text from locales/<Locale>.lua here, e.g.
+        -- MSG_CONNECTED = 'Welcome! Loading you in...',
+        Messages = {},
     },
 
     -- role: role ID, RoleAliases key, or exact Discord role name

@@ -1,0 +1,45 @@
+Shepherd = Shepherd or {}
+Shepherd.Locales = Shepherd.Locales or {}
+
+Shepherd.Locales.es = {
+    MSG_CONNECTING = 'Estás en la cola [{QUEUE_NUM}/{QUEUE_MAX}] (espera: {QUEUE_ETA}): ',
+    MSG_CONNECTED = '¡Es tu turno! Conectando...',
+    MSG_DISCORD_REQUIRED = 'No se detectó tu Discord. Discord es obligatorio en este servidor.',
+    MSG_STEAM_REQUIRED = 'No se detectó tu Steam. Steam es obligatorio en este servidor.',
+    MSG_LICENSE_REQUIRED = 'No se detectó tu licencia de Rockstar. Reinicia FiveM.',
+    MSG_NOT_WHITELISTED = 'No tienes ningún rol de Discord con acceso a este servidor.',
+    MSG_DISCORD_UNAVAILABLE = 'No pudimos verificar tus roles de Discord. Inténtalo de nuevo en un minuto.',
+    MSG_SUPERSEDED = 'Te conectaste de nuevo desde otra sesión; este intento se canceló.',
+    MSG_RESTARTING = 'La cola se está reiniciando. Vuelve a conectarte.',
+    MSG_CRASH_PRIORITY = '¡Bienvenido de nuevo! Tienes prioridad por crasheo [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_BOOSTER = '¡Gracias por el boost! Estás en la cola [{QUEUE_NUM}/{QUEUE_MAX}] (espera: {QUEUE_ETA}): ',
+    MSG_KICKED = 'El staff te ha quitado de la cola.',
+    MSG_TOO_FAST = 'Te estás reconectando demasiado rápido. Espera {SECONDS} segundos.',
+    MSG_CHECKING = 'Comprobando tus datos...',
+    MSG_REJECTED = 'No puedes entrar a este servidor ahora mismo.',
+
+    ETA_ESTIMATING = 'calculando',
+    ETA_UNDER_MINUTE = 'menos de un minuto',
+    ETA_MINUTES = 'unos {MINUTES} min',
+    ETA_NONE = 'sin espera',
+
+    WEBHOOK_PLAYER = 'El jugador **{NAME}** {DETAIL}',
+    WEBHOOK_QUEUED_TITLE = 'Jugador en cola',
+    WEBHOOK_QUEUED = 'se ha añadido a la cola.',
+    WEBHOOK_ADMITTED_TITLE = 'Jugador admitido',
+    WEBHOOK_ADMITTED = 'ya puede entrar.',
+    WEBHOOK_LEFT_TITLE = 'Salió de la cola',
+    WEBHOOK_LEFT = 'ha salido de la cola.',
+    WEBHOOK_KICKED_TITLE = 'Quitado de la cola',
+    WEBHOOK_KICKED = 'fue quitado de la cola por el staff.',
+
+    STATUS_ONLINE = '🟢 En línea',
+    STATUS_RESTARTING = '🟠 Reiniciando',
+    STATUS_PLAYERS = 'Jugadores',
+    STATUS_QUEUE = 'En cola',
+    STATUS_LOADING = 'Cargando',
+    STATUS_WAIT = 'Espera estimada',
+    STATUS_UPTIME = 'Tiempo activo',
+    STATUS_UPTIME_VALUE = '{HOURS} h {MINUTES} min',
+    STATUS_UPDATED = 'Actualizado {TIME} · cada {SECONDS} s',
+}

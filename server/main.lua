@@ -3,7 +3,8 @@ local VERSION = GetResourceMetadata(RESOURCE, 'version', 0) or '0.0.0'
 local REPOSITORY = GetResourceMetadata(RESOURCE, 'repository', 0) or ''
 
 local Util, QueueCore, Priority, Webhook = Shepherd.Util, Shepherd.QueueCore, Shepherd.Priority, Shepherd.Webhook
-local Eta, Version = Shepherd.Eta, Shepherd.Version
+local Eta, Version, RateLimit, HttpApi = Shepherd.Eta, Shepherd.Version, Shepherd.RateLimit, Shepherd.HttpApi
+local Locale, StatusBoard = Shepherd.Locale, Shepherd.StatusBoard
 
 local settings, errors, warnings = Shepherd.ConfigCheck.normalize(Config)
 local logger = Util.newLogger(RESOURCE, settings.debug)
@@ -14,7 +15,23 @@ for _, message in ipairs(errors) do
     logger.error('config: ' .. message)
 end
 
-local messages = settings.messages
+local locale = Locale.new(settings.locale, settings.messages)
+if not locale.known then
+    logger.warn(
+        ('Locale %q not found (available: %s); using English'):format(
+            settings.locale,
+            table.concat(Locale.available(), ', ')
+        )
+    )
+end
+local function t(key, vars)
+    return locale:t(key, vars)
+end
+local messages = setmetatable({}, {
+    __index = function(_, key)
+        return t(key)
+    end,
+})
 local discord = exports['shepherd-discord']
 
 local queue = QueueCore.new()
@@ -23,6 +40,7 @@ local connecting = {} -- admitted but not yet joined
 local inGame = {}
 local crashed = {}
 local eta = Eta.new()
+local attempts = RateLimit.new(settings.rateLimit.maxAttempts, settings.rateLimit.windowMs)
 
 if settings.updateCheck then
     Version.check({
@@ -43,6 +61,7 @@ do
             webhook = Webhook.new({
                 url = url,
                 username = settings.webhook.username,
+                playerLine = t('WEBHOOK_PLAYER'),
                 logger = logger,
                 runtime = { send = PerformHttpRequest, json = json, sleep = Wait, createThread = CreateThread },
             })
@@ -54,9 +73,10 @@ do
     end
 end
 
-local function notify(kind, title, playerName, detail)
+-- event: QUEUED, ADMITTED, LEFT or KICKED (locale keys WEBHOOK_<event>_TITLE and WEBHOOK_<event>)
+local function notify(kind, event, playerName)
     if webhook then
-        webhook:post(kind, title, playerName, detail)
+        webhook:post(kind, t('WEBHOOK_' .. event .. '_TITLE'), playerName, t('WEBHOOK_' .. event))
     end
 end
 
@@ -101,7 +121,7 @@ local function queueMessage(entry, position, size, now)
     return Util.template(entry.message or messages.MSG_CONNECTING, {
         QUEUE_NUM = position,
         QUEUE_MAX = size,
-        QUEUE_ETA = Eta.format(eta:estimateMs(position, now)),
+        QUEUE_ETA = Eta.format(eta:estimateMs(position, now), t),
     })
 end
 
@@ -125,7 +145,7 @@ local function admit(entry, now)
     connecting[entry.key] = { source = entry.source, since = now, name = entry.name }
     eta:record(now)
     logger.info(('%s may join now'):format(entry.name))
-    notify('success', 'Player admitted', entry.name, 'is allowed to join now.')
+    notify('success', 'ADMITTED', entry.name)
     TriggerEvent('shepherd-queue:playerAdmitted', entry.source, entry.name, (now - (entry.since or now)) // 1000)
     settle(entry.key, 'admitted')
 end
@@ -138,7 +158,7 @@ local function processQueue()
             queue:remove(entry.key)
             settle(entry.key, 'gone')
             logger.debug(('%s left the queue'):format(entry.name))
-            notify('removed', 'Left queue', entry.name, 'has left the queue.')
+            notify('removed', 'LEFT', entry.name)
             left(entry, 'left')
         end
     end
@@ -157,6 +177,19 @@ local function processQueue()
             connecting[license] = nil
             logger.debug(('%s cancelled while loading; slot released'):format(loading.name))
         end
+    end
+
+    attempts:sweep(now)
+
+    local aging = settings.timePriority
+    if aging.enabled then
+        queue:reprioritize(function(entry)
+            local bonus = ((now - (entry.since or now)) // 60000) * aging.pointsPerMinute
+            if aging.maxBonus > 0 then
+                bonus = math.min(bonus, aging.maxBonus)
+            end
+            return entry.base - bonus
+        end)
     end
 
     for _, entry in ipairs(QueueCore.pickAdmissions(serverState(), queue:list(), settings.reserved)) do
@@ -220,7 +253,7 @@ end
 local function externalRejection(src, info)
     local rejection
     TriggerEvent('shepherd-queue:checkPlayer', src, info, function(message)
-        rejection = rejection or tostring(message or 'You cannot join this server right now.')
+        rejection = rejection or tostring(message or messages.MSG_REJECTED)
     end)
     return rejection
 end
@@ -229,13 +262,21 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
     local src = tonumber(source)
     deferrals.defer()
     Wait(0)
-    deferrals.update(prefixed('Checking your details...'))
+    deferrals.update(prefixed(messages.MSG_CHECKING))
 
     local identifiers = GetPlayerIdentifiers(src)
     local license = Util.findIdentifier(identifiers, 'license')
     if not license then
         deferrals.done(prefixed(messages.MSG_LICENSE_REQUIRED))
         return
+    end
+    if settings.rateLimit.enabled then
+        local waitMs = attempts:hit(license, GetGameTimer())
+        if waitMs then
+            logger.debug(('%s is reconnecting too quickly'):format(license))
+            deferrals.done(prefixed(t('MSG_TOO_FAST', { SECONDS = math.ceil(waitMs / 1000) })))
+            return
+        end
     end
     if settings.requireSteam and not Util.findIdentifier(identifiers, 'steam') then
         deferrals.done(prefixed(messages.MSG_STEAM_REQUIRED))
@@ -303,10 +344,11 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
 
     local pending = promise.new()
     waiters[license] = { promise = pending, source = src, deferrals = deferrals, frame = 0 }
+    entry.discordId = Util.findIdentifier(identifiers, 'discord')
     if not existed then
         entry.since = GetGameTimer()
         logger.info(('%s queued with priority %s'):format(name, tostring(entry.priority)))
-        notify('info', 'Player queued', name, 'has been added to the queue.')
+        notify('info', 'QUEUED', name)
         TriggerEvent('shepherd-queue:playerQueued', src, name, entry.priority, queue:position(license))
     end
 
@@ -364,7 +406,7 @@ AddEventHandler('playerDropped', function(reason)
     if entry and entry.source == src then
         queue:remove(license)
         settle(license, 'gone')
-        notify('removed', 'Left queue', entry.name, 'has left the queue.')
+        notify('removed', 'LEFT', entry.name)
         left(entry, 'left')
     end
     local loading = connecting[license]
@@ -425,9 +467,70 @@ if settings.manageHardcap and GetResourceState('hardcap') == 'started' then
     logger.info('stopped the hardcap resource so the queue can hold players when the server is full')
 end
 
+local startedAt = GetGameTimer()
+local board
+do
+    local url = GetConvar('shepherd_queue_status_webhook', '')
+    if settings.statusBoard.enabled then
+        if Webhook.isValidUrl(url) then
+            board = StatusBoard.new({
+                url = url,
+                username = settings.statusBoard.username,
+                intervalSeconds = settings.statusBoard.intervalSeconds,
+                t = t,
+                logger = logger,
+                runtime = {
+                    send = PerformHttpRequest,
+                    json = json,
+                    kvpGet = GetResourceKvpString,
+                    kvpSet = SetResourceKvp,
+                },
+            })
+        else
+            logger.warn(
+                'StatusBoard.Enabled is true but the shepherd_queue_status_webhook convar is missing or not a Discord webhook URL'
+            )
+        end
+    end
+end
+
+local function boardState(restarting)
+    local state = serverState()
+    local size = queue:size()
+    local name = settings.statusBoard.serverName
+    if name == '' then
+        name = Util.truncate((baseHostname:gsub('%^%d', '')), 200)
+    end
+    return {
+        serverName = name,
+        restarting = restarting,
+        players = state.players,
+        maxPlayers = state.maxClients,
+        queued = size,
+        loading = state.connecting,
+        wait = size == 0 and t('ETA_NONE') or Eta.format(eta:estimateMs(size + 1, GetGameTimer()), t),
+        uptimeSeconds = (GetGameTimer() - startedAt) // 1000,
+        unixTime = os.time(),
+    }
+end
+
+if board then
+    CreateThread(function()
+        Wait(2000)
+        while true do
+            board:publish(boardState(false))
+            Wait(settings.statusBoard.intervalSeconds * 1000)
+        end
+    end)
+end
+
 AddEventHandler('onResourceStop', function(resource)
     if resource ~= RESOURCE then
         return
+    end
+    if board then
+        board.busy = false
+        board:publish(boardState(true))
     end
     for license, waiter in pairs(waiters) do
         waiters[license] = nil
@@ -478,7 +581,7 @@ local function onQueueCommand(src, args)
                     position,
                     tostring(entry.source),
                     entry.name,
-                    tostring(entry.priority),
+                    tostring(entry.base),
                     (now - (entry.since or now)) // 1000
                 )
             )
@@ -503,7 +606,7 @@ local function onQueueCommand(src, args)
             queue:remove(entry.key)
             settle(entry.key, 'kicked', reason ~= '' and reason or nil)
             logger.info(('%s removed %s from the queue'):format(staff, entry.name))
-            notify('removed', 'Removed from queue', entry.name, 'was removed from the queue by staff.')
+            notify('removed', 'KICKED', entry.name)
             left(entry, 'kicked')
             reply(('%s was removed from the queue'):format(entry.name))
         end
@@ -526,7 +629,7 @@ exports('GetQueueList', function()
             position = position,
             source = entry.source,
             name = entry.name,
-            priority = entry.priority,
+            priority = entry.base,
             waitingSeconds = (now - (entry.since or now)) // 1000,
         }
     end
@@ -546,3 +649,43 @@ end)
 exports('GetConnectingCount', function()
     return connectingCount()
 end)
+
+do
+    local key = GetConvar('shepherd_queue_api_key', '')
+    if settings.httpApi.enabled then
+        if #key < 16 then
+            logger.warn('HttpApi.Enabled is true but shepherd_queue_api_key is missing or shorter than 16 characters')
+        else
+            SetHttpHandler(HttpApi.handler({
+                key = key,
+                json = json,
+                status = function()
+                    local state = serverState()
+                    return {
+                        queued = queue:size(),
+                        loading = state.connecting,
+                        players = state.players,
+                        maxPlayers = state.maxClients,
+                    }
+                end,
+                position = function(discordId)
+                    local now = GetGameTimer()
+                    for position, entry in ipairs(queue:list()) do
+                        if entry.discordId == discordId then
+                            local waitMs = eta:estimateMs(position, now)
+                            return {
+                                queued = true,
+                                position = position,
+                                size = queue:size(),
+                                eta = Eta.format(waitMs, t),
+                                etaSeconds = waitMs and math.floor(waitMs / 1000) or nil,
+                            }
+                        end
+                    end
+                    return { queued = false }
+                end,
+            }))
+            logger.info(('HTTP API enabled at /%s/status and /%s/position/<discordId>'):format(RESOURCE, RESOURCE))
+        end
+    end
+end

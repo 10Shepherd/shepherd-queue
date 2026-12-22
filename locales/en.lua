@@ -1,0 +1,45 @@
+Shepherd = Shepherd or {}
+Shepherd.Locales = Shepherd.Locales or {}
+
+Shepherd.Locales.en = {
+    MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
+    MSG_CONNECTED = 'You are up! Connecting now...',
+    MSG_DISCORD_REQUIRED = 'Your Discord was not detected. Discord is required to play on this server.',
+    MSG_STEAM_REQUIRED = 'Your Steam was not detected. Steam is required to play on this server.',
+    MSG_LICENSE_REQUIRED = 'Your Rockstar license was not detected. Please restart FiveM.',
+    MSG_NOT_WHITELISTED = 'You do not have a Discord role that is whitelisted for this server.',
+    MSG_DISCORD_UNAVAILABLE = 'We could not verify your Discord roles right now. Please try again in a minute.',
+    MSG_SUPERSEDED = 'You connected again from another session; this attempt was cancelled.',
+    MSG_RESTARTING = 'The queue is restarting. Please reconnect.',
+    MSG_CRASH_PRIORITY = 'Welcome back! You have crash priority [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_BOOSTER = 'Thanks for boosting! You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
+    MSG_KICKED = 'You were removed from the queue by staff.',
+    MSG_TOO_FAST = 'You are reconnecting too quickly. Please wait {SECONDS} seconds.',
+    MSG_CHECKING = 'Checking your details...',
+    MSG_REJECTED = 'You cannot join this server right now.',
+
+    ETA_ESTIMATING = 'estimating',
+    ETA_UNDER_MINUTE = 'under a minute',
+    ETA_MINUTES = 'about {MINUTES} min',
+    ETA_NONE = 'no wait',
+
+    WEBHOOK_PLAYER = 'Player **{NAME}** {DETAIL}',
+    WEBHOOK_QUEUED_TITLE = 'Player queued',
+    WEBHOOK_QUEUED = 'has been added to the queue.',
+    WEBHOOK_ADMITTED_TITLE = 'Player admitted',
+    WEBHOOK_ADMITTED = 'is allowed to join now.',
+    WEBHOOK_LEFT_TITLE = 'Left queue',
+    WEBHOOK_LEFT = 'has left the queue.',
+    WEBHOOK_KICKED_TITLE = 'Removed from queue',
+    WEBHOOK_KICKED = 'was removed from the queue by staff.',
+
+    STATUS_ONLINE = '🟢 Online',
+    STATUS_RESTARTING = '🟠 Restarting',
+    STATUS_PLAYERS = 'Players',
+    STATUS_QUEUE = 'In queue',
+    STATUS_LOADING = 'Loading in',
+    STATUS_WAIT = 'Estimated wait',
+    STATUS_UPTIME = 'Uptime',
+    STATUS_UPTIME_VALUE = '{HOURS}h {MINUTES}m',
+    STATUS_UPDATED = 'Last updated {TIME} · refreshes every {SECONDS}s',
+}

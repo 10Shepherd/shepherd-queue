@@ -2,21 +2,6 @@ Shepherd = Shepherd or {}
 
 local ConfigCheck = {}
 
-local DEFAULT_MESSAGES = {
-    MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
-    MSG_CONNECTED = 'You are up! Connecting now...',
-    MSG_DISCORD_REQUIRED = 'Your Discord was not detected. Discord is required to play on this server.',
-    MSG_STEAM_REQUIRED = 'Your Steam was not detected. Steam is required to play on this server.',
-    MSG_LICENSE_REQUIRED = 'Your Rockstar license was not detected. Please restart FiveM.',
-    MSG_NOT_WHITELISTED = 'You do not have a Discord role that is whitelisted for this server.',
-    MSG_DISCORD_UNAVAILABLE = 'We could not verify your Discord roles right now. Please try again in a minute.',
-    MSG_SUPERSEDED = 'You connected again from another session; this attempt was cancelled.',
-    MSG_RESTARTING = 'The queue is restarting. Please reconnect.',
-    MSG_CRASH_PRIORITY = 'Welcome back! You have crash priority [{QUEUE_NUM}/{QUEUE_MAX}]: ',
-    MSG_BOOSTER = 'Thanks for boosting! You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
-    MSG_KICKED = 'You were removed from the queue by staff.',
-}
-
 local COMMAND_PATTERN = '^[A-Za-z0-9_%-]+$'
 
 local function number(value, default, min, max)
@@ -113,6 +98,10 @@ function ConfigCheck.normalize(raw)
     local booster = type(raw.BoosterPriority) == 'table' and raw.BoosterPriority or {}
     local reserved = type(raw.ReservedSlots) == 'table' and raw.ReservedSlots or {}
     local command = type(raw.AdminCommand) == 'table' and raw.AdminCommand or {}
+    local rate = type(raw.ConnectRateLimit) == 'table' and raw.ConnectRateLimit or {}
+    local timePriority = type(raw.TimePriority) == 'table' and raw.TimePriority or {}
+    local httpApi = type(raw.HttpApi) == 'table' and raw.HttpApi or {}
+    local board = type(raw.StatusBoard) == 'table' and raw.StatusBoard or {}
     local displays = type(raw.Displays) == 'table' and raw.Displays or {}
     local messages = type(displays.Messages) == 'table' and displays.Messages or {}
 
@@ -150,6 +139,26 @@ function ConfigCheck.normalize(raw)
             name = type(command.Name) == 'string' and command.Name:match(COMMAND_PATTERN) and command.Name or 'queue',
         },
         updateCheck = bool(raw.UpdateCheck, true),
+        rateLimit = {
+            enabled = bool(rate.Enabled, true),
+            maxAttempts = math.floor(number(rate.MaxAttempts, 5, 1, 100)),
+            windowMs = number(rate.WindowSeconds, 60, 5, 3600) * 1000,
+        },
+        timePriority = {
+            enabled = bool(timePriority.Enabled, false),
+            pointsPerMinute = number(timePriority.PointsPerMinute, 10, 0),
+            maxBonus = number(timePriority.MaxBonus, 0, 0),
+        },
+        httpApi = {
+            enabled = bool(httpApi.Enabled, false),
+        },
+        statusBoard = {
+            enabled = bool(board.Enabled, false),
+            intervalSeconds = math.floor(number(board.IntervalSeconds, 60, 30, 3600)),
+            serverName = type(board.ServerName) == 'string' and board.ServerName or '',
+            username = type(board.Username) == 'string' and board.Username or 'Server status',
+        },
+        locale = type(raw.Locale) == 'string' and raw.Locale ~= '' and raw.Locale or 'en',
         webhook = {
             enabled = bool(webhook.Enabled, false),
             username = type(webhook.Username) == 'string' and webhook.Username or 'Queue',
@@ -182,8 +191,10 @@ function ConfigCheck.normalize(raw)
         warnings[#warnings + 1] = 'CrashPriority.Reasons is empty, so nobody will get crash priority'
     end
 
-    for key, default in pairs(DEFAULT_MESSAGES) do
-        settings.messages[key] = type(messages[key]) == 'string' and messages[key] or default
+    for key, text in pairs(messages) do
+        if type(key) == 'string' and type(text) == 'string' then
+            settings.messages[key] = text
+        end
     end
 
     if type(command.Name) == 'string' and not command.Name:match(COMMAND_PATTERN) then
