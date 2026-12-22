@@ -26,14 +26,18 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 
 ## Requirements and supported versions
 
-- **FXServer**: a current FiveM server artifact, with Lua 5.4 and `fx_version 'cerulean'`. The resource uses deferrals and the server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`. It has been tested on a live FXServer as well as with the offline test suite (see [Testing](#testing)).
-- **[shepherd-discord](../shepherd-discord)**: required, and declared as a `dependency` in the manifest. It provides role lookups. Configure it first.
+- **FXServer**: a current FiveM server artifact, with Lua 5.4 and `fx_version 'cerulean'`. The resource uses deferrals and the server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`. It has been tested on a live FXServer. See [Testing](#testing) to check your own setup.
+- **[shepherd-discord](https://github.com/10Shepherd/shepherd-discord)**: required, and declared as a `dependency` in the manifest. It provides role lookups. Configure it first.
 - **Steam requirement**: if `Requirements.Steam = true`, the server needs `set steam_webApiKey "..."`, or nobody will have a `steam:` identifier.
 
 ## Installation
 
-1. Install and configure `shepherd-discord`.
-2. Copy `shepherd-queue` into `resources`.
+1. Install and configure [`shepherd-discord`](https://github.com/10Shepherd/shepherd-discord).
+2. Clone or download this repository into `resources`:
+
+   ```sh
+   git clone https://github.com/10Shepherd/shepherd-queue.git
+   ```
 3. Add the following to `server.cfg`:
 
    ```cfg
@@ -146,16 +150,7 @@ The console logs `<name> crashed; crash priority for 10 minutes` when a crash is
 
 ## Testing
 
-The automated tests (see the root README) simulate:
-
-- a full server with four players of different ranks connecting;
-- departures, cancellations and stalled loaders;
-- reconnect takeover and stale drops;
-- Steam, Discord and whitelist checks, including the outage case;
-- `OnlyActiveWhenFull`, the hostname display, `hardcap` handling and shutdown;
-- crash priority: the boost, using it up, expiry, and no boost for quits or queue-only drops.
-
-Manual test on a real server:
+To check your setup on your own server:
 
 1. Set `sv_maxclients 1` and join with one account.
 2. Connect with a second account and check the `[Queue] ... [1/1]` message and the hostname prefix.

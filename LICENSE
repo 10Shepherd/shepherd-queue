@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 The shepherd-discord and shepherd-queue contributors
+Copyright (c) 2026 10Shepherd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -23,15 +23,9 @@ SOFTWARE.
 -------------------------------------------------------------------------------
 Upstream notices
 
-These resources are remakes of the projects below, which are distributed under
-the MIT License. Their copyright notices are reproduced as the license requires;
-the permission notice above (identical MIT text) applies to each of them.
-
-  Badger_Discord_API   https://github.com/JaredScar/Badger_Discord_API
-      Copyright (c) 2020 Jared Scarito
-
-  DiscordAcePerms      https://github.com/JaredScar/DiscordAcePerms
-      Copyright (c) 2019 Jared
+This resource is a remake of the project below, distributed under the MIT
+License. Its copyright notice is reproduced as the license requires; the
+permission notice above (identical MIT text) applies to it.
 
   Bad-DiscordQueue     https://github.com/JaredScar/Bad-DiscordQueue
       Copyright (c) 2020 Jared
