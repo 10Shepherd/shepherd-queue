@@ -4,7 +4,7 @@ local QueueCore = {}
 QueueCore.__index = QueueCore
 
 function QueueCore.new()
-    return setmetatable({ entries = {}, order = {}, seq = 0 }, QueueCore)
+    return setmetatable({ entries = {}, order = {}, seq = 0, frontSeq = 0 }, QueueCore)
 end
 
 local function before(a, b)
@@ -43,7 +43,7 @@ function QueueCore:upsert(key, data)
         entry.source = data.source
         entry.name = data.name
         entry.message = data.message
-        if entry.priority ~= data.priority then
+        if not entry.pinned and entry.priority ~= data.priority then
             self:removeFromOrder(entry)
             entry.priority = data.priority
             self:insertSorted(entry)
@@ -63,6 +63,24 @@ function QueueCore:upsert(key, data)
     self.entries[key] = entry
     self:insertSorted(entry)
     return entry, false, nil
+end
+
+-- Staff override: put an entry ahead of everyone, including later reconnects.
+function QueueCore:moveToFront(key)
+    local entry = self.entries[key]
+    if not entry then
+        return false
+    end
+    self:removeFromOrder(entry)
+    local head = self.order[1]
+    if head and head.priority < entry.priority then
+        entry.priority = head.priority
+    end
+    self.frontSeq = self.frontSeq - 1
+    entry.seq = self.frontSeq
+    entry.pinned = true
+    self:insertSorted(entry)
+    return true
 end
 
 function QueueCore:get(key)
@@ -111,6 +129,33 @@ function QueueCore.admissionCount(state)
     local freeSlots = state.maxClients - state.players - state.connecting
     local loadBudget = state.maxConnecting - state.connecting
     return math.max(0, math.min(freeSlots, loadBudget))
+end
+
+-- Slots a player needs free before joining: reserved slots are kept for priority <= maxPriority.
+function QueueCore.slotsNeeded(priority, reserved)
+    if reserved and reserved.count > 0 and priority > reserved.maxPriority then
+        return reserved.count + 1
+    end
+    return 1
+end
+
+-- Entries to admit now, in queue order. A player who must leave reserved slots free
+-- does not block a reserved-slot player behind them.
+function QueueCore.pickAdmissions(state, entries, reserved)
+    local free = state.maxClients - state.players - state.connecting
+    local budget = state.maxConnecting - state.connecting
+    local picked = {}
+    for _, entry in ipairs(entries) do
+        if free <= 0 or budget <= 0 then
+            break
+        end
+        if free >= QueueCore.slotsNeeded(entry.priority, reserved) then
+            picked[#picked + 1] = entry
+            free = free - 1
+            budget = budget - 1
+        end
+    end
+    return picked
 end
 
 Shepherd.QueueCore = QueueCore

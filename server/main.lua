@@ -1,6 +1,9 @@
 local RESOURCE = GetCurrentResourceName()
+local VERSION = GetResourceMetadata(RESOURCE, 'version', 0) or '0.0.0'
+local REPOSITORY = GetResourceMetadata(RESOURCE, 'repository', 0) or ''
 
 local Util, QueueCore, Priority, Webhook = Shepherd.Util, Shepherd.QueueCore, Shepherd.Priority, Shepherd.Webhook
+local Eta, Version = Shepherd.Eta, Shepherd.Version
 
 local settings, errors, warnings = Shepherd.ConfigCheck.normalize(Config)
 local logger = Util.newLogger(RESOURCE, settings.debug)
@@ -19,6 +22,18 @@ local waiters = {} -- license -> { promise, source, deferrals, frame }
 local connecting = {} -- admitted but not yet joined
 local inGame = {}
 local crashed = {}
+local eta = Eta.new()
+
+if settings.updateCheck then
+    Version.check({
+        repository = REPOSITORY,
+        current = VERSION,
+        userAgent = ('%s/%s'):format(RESOURCE, VERSION),
+        send = PerformHttpRequest,
+        json = json,
+        logger = logger,
+    })
+end
 
 local webhook
 do
@@ -70,27 +85,36 @@ local function isPresent(src)
     return GetPlayerName(src) ~= nil
 end
 
-local function settle(license, outcome)
+local function settle(license, outcome, message)
     local waiter = waiters[license]
     if waiter then
         waiters[license] = nil
-        waiter.promise:resolve(outcome)
+        waiter.promise:resolve({ outcome = outcome, message = message })
     end
 end
 
-local function queueMessage(entry, position, size)
-    return Util.template(entry.message or messages.MSG_CONNECTING, { QUEUE_NUM = position, QUEUE_MAX = size })
+local function left(entry, why)
+    TriggerEvent('shepherd-queue:playerLeft', entry.source, entry.name, why)
+end
+
+local function queueMessage(entry, position, size, now)
+    return Util.template(entry.message or messages.MSG_CONNECTING, {
+        QUEUE_NUM = position,
+        QUEUE_MAX = size,
+        QUEUE_ETA = Eta.format(eta:estimateMs(position, now)),
+    })
 end
 
 local function updateDisplays()
     local entries = queue:list()
+    local now = GetGameTimer()
     for position, entry in ipairs(entries) do
         local waiter = waiters[entry.key]
         if waiter then
             waiter.frame = waiter.frame % #settings.frames + 1
             pcall(
                 waiter.deferrals.update,
-                prefixed(queueMessage(entry, position, #entries) .. settings.frames[waiter.frame])
+                prefixed(queueMessage(entry, position, #entries, now) .. settings.frames[waiter.frame])
             )
         end
     end
@@ -99,8 +123,10 @@ end
 local function admit(entry, now)
     queue:remove(entry.key)
     connecting[entry.key] = { source = entry.source, since = now, name = entry.name }
+    eta:record(now)
     logger.info(('%s may join now'):format(entry.name))
     notify('success', 'Player admitted', entry.name, 'is allowed to join now.')
+    TriggerEvent('shepherd-queue:playerAdmitted', entry.source, entry.name, (now - (entry.since or now)) // 1000)
     settle(entry.key, 'admitted')
 end
 
@@ -113,6 +139,7 @@ local function processQueue()
             settle(entry.key, 'gone')
             logger.debug(('%s left the queue'):format(entry.name))
             notify('removed', 'Left queue', entry.name, 'has left the queue.')
+            left(entry, 'left')
         end
     end
 
@@ -132,12 +159,7 @@ local function processQueue()
         end
     end
 
-    local slots = QueueCore.admissionCount(serverState())
-    for _ = 1, slots do
-        local entry = queue:at(1)
-        if not entry then
-            break
-        end
+    for _, entry in ipairs(QueueCore.pickAdmissions(serverState(), queue:list(), settings.reserved)) do
         admit(entry, now)
     end
 end
@@ -165,6 +187,12 @@ local function rankPlayer(src, hasDiscord)
         if settings.whitelistRequired and not rank.ranked then
             return nil, messages.MSG_NOT_WHITELISTED
         end
+        if settings.booster.enabled and settings.booster.priority < rank.priority then
+            local okMember, member = pcall(discord.GetDiscordMember, discord, src)
+            if okMember and type(member) == 'table' and member.boostingSince then
+                rank = { priority = settings.booster.priority, message = messages.MSG_BOOSTER, ranked = rank.ranked }
+            end
+        end
         return rank
     end
 
@@ -181,9 +209,20 @@ local function rankPlayer(src, hasDiscord)
     return { priority = settings.defaultPriority }
 end
 
-local function serverHasRoom()
+local function serverHasRoom(priority)
     local state = serverState()
-    return queue:size() == 0 and state.players + state.connecting < state.maxClients
+    local free = state.maxClients - state.players - state.connecting
+    return queue:size() == 0 and free >= QueueCore.slotsNeeded(priority, settings.reserved)
+end
+
+-- Other resources can veto a connection: AddEventHandler('shepherd-queue:checkPlayer', function(src, info, reject) ... end)
+-- Handlers must decide immediately (no Wait).
+local function externalRejection(src, info)
+    local rejection
+    TriggerEvent('shepherd-queue:checkPlayer', src, info, function(message)
+        rejection = rejection or tostring(message or 'You cannot join this server right now.')
+    end)
+    return rejection
 end
 
 AddEventHandler('playerConnecting', function(playerName, _, deferrals)
@@ -225,6 +264,18 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
         logger.info(('%s is reconnecting after a crash and gets crash priority'):format(name))
     end
 
+    local veto = externalRejection(src, {
+        name = name,
+        license = license,
+        discordId = Util.findIdentifier(identifiers, 'discord'),
+        priority = rank.priority,
+    })
+    if veto then
+        logger.info(('%s was rejected by another resource: %s'):format(name, Util.safeName(veto)))
+        deferrals.done(prefixed(veto))
+        return
+    end
+
     -- Admitted player retrying while loading keeps their slot.
     if connecting[license] then
         connecting[license] = { source = src, since = GetGameTimer(), name = name }
@@ -232,7 +283,7 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
         return
     end
 
-    if settings.onlyActiveWhenFull and serverHasRoom() then
+    if settings.onlyActiveWhenFull and serverHasRoom(rank.priority) then
         connecting[license] = { source = src, since = GetGameTimer(), name = name }
         deferrals.done()
         return
@@ -247,14 +298,16 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
     local previous = waiters[license]
     if previous and previous.source ~= src then
         waiters[license] = nil
-        previous.promise:resolve('superseded')
+        previous.promise:resolve({ outcome = 'superseded' })
     end
 
     local pending = promise.new()
     waiters[license] = { promise = pending, source = src, deferrals = deferrals, frame = 0 }
     if not existed then
+        entry.since = GetGameTimer()
         logger.info(('%s queued with priority %s'):format(name, tostring(entry.priority)))
         notify('info', 'Player queued', name, 'has been added to the queue.')
+        TriggerEvent('shepherd-queue:playerQueued', src, name, entry.priority, queue:position(license))
     end
 
     processQueue()
@@ -262,12 +315,14 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
         updateDisplays()
     end
 
-    local outcome = Citizen.Await(pending)
-    if outcome == 'admitted' then
+    local result = Citizen.Await(pending)
+    if result.outcome == 'admitted' then
         deferrals.update(prefixed(messages.MSG_CONNECTED))
         deferrals.done()
-    elseif outcome == 'superseded' then
+    elseif result.outcome == 'superseded' then
         deferrals.done(prefixed(messages.MSG_SUPERSEDED))
+    elseif result.outcome == 'kicked' then
+        deferrals.done(prefixed(result.message or messages.MSG_KICKED))
     end
 end)
 
@@ -310,6 +365,7 @@ AddEventHandler('playerDropped', function(reason)
         queue:remove(license)
         settle(license, 'gone')
         notify('removed', 'Left queue', entry.name, 'has left the queue.')
+        left(entry, 'left')
     end
     local loading = connecting[license]
     if loading and loading.source == src then
@@ -383,6 +439,98 @@ AddEventHandler('onResourceStop', function(resource)
     if stoppedHardcap and GetResourceState('hardcap') == 'stopped' then
         StartResource('hardcap')
     end
+end)
+
+local function findQueued(arg)
+    local list = queue:list()
+    local position = tostring(arg or ''):match('^#(%d+)$')
+    if position then
+        return list[tonumber(position)]
+    end
+    local id = tonumber(arg)
+    for _, entry in ipairs(list) do
+        if entry.source == id then
+            return entry
+        end
+    end
+    return nil
+end
+
+local function onQueueCommand(src, args)
+    local function reply(message)
+        if src == 0 then
+            print(message)
+        else
+            TriggerClientEvent('chat:addMessage', src, { args = { 'Queue', message } })
+        end
+    end
+    local staff = src == 0 and 'console' or Util.safeName(GetPlayerName(src) or src)
+    local name = settings.command.name
+    local action = tostring(args[1] or 'list'):lower()
+
+    if action == 'list' then
+        local now = GetGameTimer()
+        local list = queue:list()
+        reply(('%d waiting, %d loading in'):format(#list, connectingCount()))
+        for position, entry in ipairs(list) do
+            reply(
+                ('#%d  id %s  %s  priority %s  waiting %ds'):format(
+                    position,
+                    tostring(entry.source),
+                    entry.name,
+                    tostring(entry.priority),
+                    (now - (entry.since or now)) // 1000
+                )
+            )
+        end
+        return
+    end
+
+    if action == 'front' or action == 'kick' then
+        local entry = findQueued(args[2])
+        if not entry then
+            reply(
+                ('no queued player matches %q; use the id or #position from /%s list'):format(tostring(args[2]), name)
+            )
+            return
+        end
+        if action == 'front' then
+            queue:moveToFront(entry.key)
+            logger.info(('%s moved %s to the front of the queue'):format(staff, entry.name))
+            reply(('%s is now at the front of the queue'):format(entry.name))
+        else
+            local reason = Util.truncate(table.concat(args, ' ', 3), 200)
+            queue:remove(entry.key)
+            settle(entry.key, 'kicked', reason ~= '' and reason or nil)
+            logger.info(('%s removed %s from the queue'):format(staff, entry.name))
+            notify('removed', 'Removed from queue', entry.name, 'was removed from the queue by staff.')
+            left(entry, 'kicked')
+            reply(('%s was removed from the queue'):format(entry.name))
+        end
+        updateDisplays()
+        return
+    end
+
+    reply(('usage: %s list | %s front <id or #position> | %s kick <id or #position> [reason]'):format(name, name, name))
+end
+
+if settings.command.enabled then
+    RegisterCommand(settings.command.name, onQueueCommand, true)
+end
+
+exports('GetQueueList', function()
+    local now = GetGameTimer()
+    local out = {}
+    for position, entry in ipairs(queue:list()) do
+        out[position] = {
+            position = position,
+            source = entry.source,
+            name = entry.name,
+            priority = entry.priority,
+            waitingSeconds = (now - (entry.since or now)) // 1000,
+        }
+    end
+    return out
 end)
 
 exports('GetQueueSize', function()

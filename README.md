@@ -16,6 +16,12 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **Load-in throttle.** `MaxConnecting` limits how many admitted players may be loading in at once.
 - **Requirements**: Discord and/or Steam identifiers can be required, and an optional **whitelist** requires one of the ranked roles. The whitelist fails closed: if Discord can't be reached, whitelisted servers reject the player and ask them to retry.
 - **`OnlyActiveWhenFull`** lets players straight in while the server has room.
+- **Reserved slots.** The last few slots can be kept for staff, so they can join a full server. A normal player waiting for a slot doesn't hold up a staff member behind them.
+- **Server booster priority** (optional). Players who boost your Discord server get a better priority.
+- **Wait estimate.** The waiting message can show `{QUEUE_ETA}`, worked out from how fast players have recently been let in.
+- **Staff command.** `/queue list`, `/queue front <player>` and `/queue kick <player> [reason]`, restricted by ACE.
+- **Integration.** Other resources can veto a connection (for bans or custom whitelists), and are told when players are queued, admitted or leave.
+- **Update notice** (optional, on by default). At start it asks GitHub once whether a newer release exists and logs a line if so.
 - **Crash priority.** A player whose game crashes gets boosted priority for 10 minutes, once. Crashes, "stopped working" errors and timeouts count; quitting, kicks and server restarts don't.
 - **Optional extras.**
   - The queue length can be shown in the server name.
@@ -48,6 +54,11 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
    ```
 4. With `ManageHardcap = true` (the default), the queue stops `hardcap` at start, because `hardcap` would reject players when the server is full and bypass the queue. Removing `ensure hardcap` from `server.cfg` is the simplest setup. If the console still shows `hardcap` running, your server does not allow resources to stop other resources: remove it from `server.cfg`.
 5. Edit `config.lua`, especially `Rankings` and `Requirements`.
+6. Let your staff use the queue command:
+
+   ```cfg
+   add_ace group.admin command.queue allow
+   ```
 
 ## Configuration
 
@@ -62,15 +73,19 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `WhitelistRequired` | `false` | Require at least one role from `Rankings`. |
 | `Hostname.Enabled` / `.Format` / `.IntervalSeconds` | `true`, `'[{QUEUE_SIZE} in queue] {HOSTNAME}'`, `30` | Server-name prefix while people are waiting. |
 | `ManageHardcap` | `true` | Stop `hardcap` on start and restart it on stop. |
+| `ReservedSlots.Count` / `.MaxPriority` | `0`, `100` | Keep the last `Count` slots for players whose priority is `MaxPriority` or better. `0` turns it off. |
+| `BoosterPriority.Enabled` / `.Priority` | `false`, `300` | Priority for Discord server boosters, used if it beats their own rank. They see `MSG_BOOSTER`. |
+| `AdminCommand.Enabled` / `.Name` | `true`, `'queue'` | Staff command. It is restricted: grant `command.<Name>` with `add_ace`. |
+| `UpdateCheck` | `true` | At start, ask GitHub once for the latest release and log if it is newer. |
 | `CrashPriority.Enabled` / `.WindowSeconds` / `.Priority` / `.Reasons` | `true`, `600`, `10`, `{ 'crash', 'stopped working', 'timed out' }` | Boost for players who crashed (see below). |
 | `Webhook.Enabled` / `.Username` | `false`, `'Queue'` | Post events to the `shepherd_queue_webhook` convar URL. |
 | `Debug` | `false` | Extra logging. |
 | `Displays.Prefix` | `'[Queue]'` | Prefix for every message. |
 | `Displays.ConnectingLoop` | sheep frames | Animation appended to the waiting message. |
-| `Displays.Messages.*` | see `config.lua` | `MSG_CONNECTING`, `MSG_CONNECTED`, `MSG_DISCORD_REQUIRED`, `MSG_STEAM_REQUIRED`, `MSG_LICENSE_REQUIRED`, `MSG_NOT_WHITELISTED`, `MSG_DISCORD_UNAVAILABLE`, `MSG_SUPERSEDED`, `MSG_RESTARTING`, `MSG_CRASH_PRIORITY`. |
+| `Displays.Messages.*` | see `config.lua` | `MSG_CONNECTING`, `MSG_CONNECTED`, `MSG_DISCORD_REQUIRED`, `MSG_STEAM_REQUIRED`, `MSG_LICENSE_REQUIRED`, `MSG_NOT_WHITELISTED`, `MSG_DISCORD_UNAVAILABLE`, `MSG_SUPERSEDED`, `MSG_RESTARTING`, `MSG_CRASH_PRIORITY`, `MSG_BOOSTER`, `MSG_KICKED`. |
 | `Rankings` | example | `{ role = 'ID, alias or role name', priority = n, message = 'optional' }`. |
 
-Messages support `{QUEUE_NUM}` (the player's position) and `{QUEUE_MAX}` (the queue length).
+Messages support `{QUEUE_NUM}` (the player's position), `{QUEUE_MAX}` (the queue length) and `{QUEUE_ETA}` (the estimated wait: `estimating`, `under a minute` or `about N min`). The estimate uses the spacing of the last 10 admissions from the past 15 minutes, so it shows `estimating` until two players have been let in.
 
 The original map form `Rankings = { ['roleId'] = { priority, message } }` is still accepted. A renamed key from the original config produces a warning that names its replacement.
 
@@ -91,19 +106,46 @@ Exports (server-side):
 | `GetQueueSize()` | Number of players waiting. |
 | `GetQueuePosition(src)` | 1-based position of a connecting player (by server ID), or `nil`. |
 | `GetConnectingCount()` | Admitted players who are still loading in. |
+| `GetQueueList()` | Array, in queue order, of `{ position, source, name, priority, waitingSeconds }`. |
 
-Events:
+Staff command (restricted; grant `command.queue` with `add_ace`):
 
-- The resource registers **no net events**.
-- It listens to the standard server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`.
+| Command | Does |
+| --- | --- |
+| `queue` or `queue list` | Lists waiting players with their ID, priority and time waited. |
+| `queue front <id or #position>` | Moves a player to the front. They stay there if they reconnect. |
+| `queue kick <id or #position> [reason]` | Removes a player from the queue and shows them the reason, or `MSG_KICKED`. |
+
+Players are picked by the ID shown in `queue list` (their temporary connecting ID) or by position, for example `queue kick #3 Whitelist only tonight`.
+
+Local server events it triggers:
+
+| Event | Arguments |
+| --- | --- |
+| `shepherd-queue:playerQueued` | `src, name, priority, position` |
+| `shepherd-queue:playerAdmitted` | `src, name, waitedSeconds` |
+| `shepherd-queue:playerLeft` | `src, name, why` (`'left'` or `'kicked'`) |
+| `shepherd-queue:checkPlayer` | `src, info, reject`. See below. |
+
+`src` is the player's temporary connecting ID.
+
+**Vetoing a connection.** Before a player is queued, the queue triggers `shepherd-queue:checkPlayer` with `info = { name, license, discordId, priority }` and a `reject(message)` function. Call `reject` to turn the player away with that message. The handler must decide immediately: `Wait` and other yielding calls aren't supported there. Do slow lookups earlier, for example by caching your ban list.
 
 ```lua
-RegisterCommand('queue', function(src)
-    print(('%d waiting, %d loading'):format(
-        exports['shepherd-queue']:GetQueueSize(),
-        exports['shepherd-queue']:GetConnectingCount()))
-end, true)
+local banned = {} -- license -> reason, loaded from your database at start
+
+AddEventHandler('shepherd-queue:checkPlayer', function(src, info, reject)
+    if banned[info.license] then
+        reject('You are banned: ' .. banned[info.license])
+    end
+end)
+
+AddEventHandler('shepherd-queue:playerAdmitted', function(src, name, waited)
+    print(('%s waited %d seconds'):format(name, waited))
+end)
 ```
+
+The resource registers **no net events**. It listens to the standard server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`.
 
 ## How admission works
 
@@ -111,8 +153,8 @@ Once per second the scheduler does four things:
 
 1. It removes queue entries whose player has gone.
 2. It releases loading slots for players who left or timed out.
-3. It computes `min(maxClients − joinedPlayers − loading, MaxConnecting − loading)`.
-4. It admits that many players from the front of the queue.
+3. It works out the free slots (`maxClients − joinedPlayers − loading`) and the load-in budget (`MaxConnecting − loading`).
+4. It admits players from the front of the queue until either runs out. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
 
 An admitted player stays "loading" until `playerJoining` fires for their license. A new arrival is considered immediately, so there is no one-second delay when a slot is free.
 
@@ -135,6 +177,8 @@ The console logs `<name> crashed; crash priority for 10 minutes` when a crash is
 - The webhook URL is a secret. It is read only from the `shepherd_queue_webhook` convar (set with `set`, not `setr` or `sets`), and it must be a `discord.com` webhook URL.
 - Player names in webhook posts are escaped, and `allowed_mentions` is empty, so a player called `@everyone` pings nobody.
 - No client code. The original client-sent `DiscordQueue:Activated` event, which any client could fire, is replaced by the server's own `playerJoining` event.
+- The staff command is registered as restricted, so only principals you grant `command.queue` can use it.
+- The update check (`UpdateCheck`) sends one anonymous `GET` to `api.github.com` at start. It sends no server or player data, and it can be turned off.
 - Identifiers come only from FiveM, matched by exact prefix: `license:` never matches `license2:`.
 
 ## Troubleshooting

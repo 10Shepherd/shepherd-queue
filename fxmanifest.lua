@@ -14,8 +14,10 @@ dependency 'shepherd-discord'
 server_scripts {
     'config.lua',
     'server/util.lua',
+    'server/version.lua',
     'server/config_check.lua',
     'server/queue_core.lua',
+    'server/eta.lua',
     'server/priority.lua',
     'server/webhook.lua',
     'server/main.lua',

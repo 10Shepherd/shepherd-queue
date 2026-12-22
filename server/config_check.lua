@@ -3,7 +3,7 @@ Shepherd = Shepherd or {}
 local ConfigCheck = {}
 
 local DEFAULT_MESSAGES = {
-    MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
     MSG_CONNECTED = 'You are up! Connecting now...',
     MSG_DISCORD_REQUIRED = 'Your Discord was not detected. Discord is required to play on this server.',
     MSG_STEAM_REQUIRED = 'Your Steam was not detected. Steam is required to play on this server.',
@@ -13,7 +13,11 @@ local DEFAULT_MESSAGES = {
     MSG_SUPERSEDED = 'You connected again from another session; this attempt was cancelled.',
     MSG_RESTARTING = 'The queue is restarting. Please reconnect.',
     MSG_CRASH_PRIORITY = 'Welcome back! You have crash priority [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_BOOSTER = 'Thanks for boosting! You are in queue [{QUEUE_NUM}/{QUEUE_MAX}] (wait: {QUEUE_ETA}): ',
+    MSG_KICKED = 'You were removed from the queue by staff.',
 }
+
+local COMMAND_PATTERN = '^[A-Za-z0-9_%-]+$'
 
 local function number(value, default, min, max)
     local n = tonumber(value)
@@ -106,6 +110,9 @@ function ConfigCheck.normalize(raw)
     local hostname = type(raw.Hostname) == 'table' and raw.Hostname or {}
     local webhook = type(raw.Webhook) == 'table' and raw.Webhook or {}
     local crash = type(raw.CrashPriority) == 'table' and raw.CrashPriority or {}
+    local booster = type(raw.BoosterPriority) == 'table' and raw.BoosterPriority or {}
+    local reserved = type(raw.ReservedSlots) == 'table' and raw.ReservedSlots or {}
+    local command = type(raw.AdminCommand) == 'table' and raw.AdminCommand or {}
     local displays = type(raw.Displays) == 'table' and raw.Displays or {}
     local messages = type(displays.Messages) == 'table' and displays.Messages or {}
 
@@ -130,6 +137,19 @@ function ConfigCheck.normalize(raw)
             priority = number(crash.Priority, 10),
             reasons = {},
         },
+        booster = {
+            enabled = bool(booster.Enabled, false),
+            priority = number(booster.Priority, 300),
+        },
+        reserved = {
+            count = math.floor(number(reserved.Count, 0, 0, 64)),
+            maxPriority = number(reserved.MaxPriority, 100),
+        },
+        command = {
+            enabled = bool(command.Enabled, true),
+            name = type(command.Name) == 'string' and command.Name:match(COMMAND_PATTERN) and command.Name or 'queue',
+        },
+        updateCheck = bool(raw.UpdateCheck, true),
         webhook = {
             enabled = bool(webhook.Enabled, false),
             username = type(webhook.Username) == 'string' and webhook.Username or 'Queue',
@@ -164,6 +184,12 @@ function ConfigCheck.normalize(raw)
 
     for key, default in pairs(DEFAULT_MESSAGES) do
         settings.messages[key] = type(messages[key]) == 'string' and messages[key] or default
+    end
+
+    if type(command.Name) == 'string' and not command.Name:match(COMMAND_PATTERN) then
+        warnings[#warnings + 1] = ('AdminCommand.Name %q is not a valid command name; using "queue"'):format(
+            command.Name
+        )
     end
 
     if settings.whitelistRequired and #settings.rankings == 0 then
