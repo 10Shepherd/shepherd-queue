@@ -16,6 +16,15 @@ Config = {
 
     WhitelistRequired = false,
 
+    -- Reject Discord accounts younger than this many days (read from the Discord ID). 0 = off.
+    MinAccountAgeDays = 0,
+
+    -- A queued player who loses connection keeps their place this long.
+    QueueGrace = {
+        Enabled = true,
+        Seconds = 180,
+    },
+
     Hostname = {
         Enabled = true,
         Format = '[{QUEUE_SIZE} in queue] {HOSTNAME}',
@@ -71,6 +80,37 @@ Config = {
         IntervalSeconds = 60, -- minimum 30
         ServerName = '', -- '' = sv_hostname
         Username = 'Server status',
+    },
+
+    -- Same layout, a separate webhook for a staff-only channel. Webhook in server.cfg:
+    -- set shepherd_queue_admin_webhook "URL"
+    -- Shows today's peak players, unique players, average and longest wait, busiest queue hour,
+    -- crashes, kicks and rejections. At midnight (server time) the day is posted as its own message.
+    AdminBoard = {
+        Enabled = false,
+        IntervalSeconds = 300, -- minimum 60
+        DailySummary = true,
+        SaveStats = true, -- keep today's numbers across restarts (needs oxmysql)
+        ServerName = '', -- '' = sv_hostname
+        Username = 'Server stats',
+    },
+
+    -- Needs oxmysql. Regulars get their bonus subtracted from their rank priority (lower = sooner).
+    PlaytimePriority = {
+        Enabled = false,
+        Tiers = {
+            { Hours = 10, Bonus = 25 },
+            { Hours = 50, Bonus = 50 },
+            { Hours = 200, Bonus = 100 },
+        },
+    },
+
+    -- Needs oxmysql. Players online when the server stopped get this priority after a restart.
+    RestartPriority = {
+        Enabled = false,
+        Priority = 20, -- only if better than their own rank
+        WindowSeconds = 600, -- how long after the restart it lasts
+        MaxDowntimeSeconds = 900, -- longer downtime = not a restart, no priority
     },
 
     -- Cleared by a server restart.

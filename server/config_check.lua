@@ -102,6 +102,10 @@ function ConfigCheck.normalize(raw)
     local timePriority = type(raw.TimePriority) == 'table' and raw.TimePriority or {}
     local httpApi = type(raw.HttpApi) == 'table' and raw.HttpApi or {}
     local board = type(raw.StatusBoard) == 'table' and raw.StatusBoard or {}
+    local grace = type(raw.QueueGrace) == 'table' and raw.QueueGrace or {}
+    local playtime = type(raw.PlaytimePriority) == 'table' and raw.PlaytimePriority or {}
+    local restart = type(raw.RestartPriority) == 'table' and raw.RestartPriority or {}
+    local adminBoard = type(raw.AdminBoard) == 'table' and raw.AdminBoard or {}
     local displays = type(raw.Displays) == 'table' and raw.Displays or {}
     local messages = type(displays.Messages) == 'table' and displays.Messages or {}
 
@@ -158,6 +162,29 @@ function ConfigCheck.normalize(raw)
             serverName = type(board.ServerName) == 'string' and board.ServerName or '',
             username = type(board.Username) == 'string' and board.Username or 'Server status',
         },
+        minAccountAgeDays = number(raw.MinAccountAgeDays, 0, 0, 3650),
+        grace = {
+            enabled = bool(grace.Enabled, true),
+            ms = number(grace.Seconds, 180, 10, 900) * 1000,
+        },
+        playtime = {
+            enabled = bool(playtime.Enabled, false),
+            tiers = {},
+        },
+        restart = {
+            enabled = bool(restart.Enabled, false),
+            priority = number(restart.Priority, 20),
+            windowMs = number(restart.WindowSeconds, 600, 60, 3600) * 1000,
+            maxDowntimeSeconds = number(restart.MaxDowntimeSeconds, 900, 60, 86400),
+        },
+        adminBoard = {
+            enabled = bool(adminBoard.Enabled, false),
+            intervalSeconds = math.floor(number(adminBoard.IntervalSeconds, 300, 60, 3600)),
+            dailySummary = bool(adminBoard.DailySummary, true),
+            saveStats = bool(adminBoard.SaveStats, true),
+            serverName = type(adminBoard.ServerName) == 'string' and adminBoard.ServerName or '',
+            username = type(adminBoard.Username) == 'string' and adminBoard.Username or 'Server stats',
+        },
         locale = type(raw.Locale) == 'string' and raw.Locale ~= '' and raw.Locale or 'en',
         webhook = {
             enabled = bool(webhook.Enabled, false),
@@ -190,6 +217,24 @@ function ConfigCheck.normalize(raw)
     if settings.crash.enabled and #settings.crash.reasons == 0 then
         warnings[#warnings + 1] = 'CrashPriority.Reasons is empty, so nobody will get crash priority'
     end
+
+    local tiers = type(playtime.Tiers) == 'table' and playtime.Tiers
+        or { { Hours = 10, Bonus = 25 }, { Hours = 50, Bonus = 50 }, { Hours = 200, Bonus = 100 } }
+    for index, tier in ipairs(tiers) do
+        local hours = type(tier) == 'table' and tonumber(tier.Hours)
+        local bonus = type(tier) == 'table' and tonumber(tier.Bonus)
+        if hours and bonus and hours >= 0 and bonus >= 0 then
+            settings.playtime.tiers[#settings.playtime.tiers + 1] = { minutes = math.floor(hours * 60), bonus = bonus }
+        else
+            warnings[#warnings + 1] = ('PlaytimePriority.Tiers[%d] needs Hours and Bonus numbers; ignored'):format(
+                index
+            )
+        end
+    end
+    -- Highest tier first, so the first match is the best one.
+    table.sort(settings.playtime.tiers, function(a, b)
+        return a.minutes > b.minutes
+    end)
 
     for key, text in pairs(messages) do
         if type(key) == 'string' and type(text) == 'string' then

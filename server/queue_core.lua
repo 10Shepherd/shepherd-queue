@@ -149,7 +149,7 @@ function QueueCore.slotsNeeded(priority, reserved)
 end
 
 -- Entries to admit now, in queue order. A player who must leave reserved slots free
--- does not block a reserved-slot player behind them.
+-- does not block a reserved-slot player behind them; disconnected players holding a place are skipped.
 function QueueCore.pickAdmissions(state, entries, reserved)
     local free = state.maxClients - state.players - state.connecting
     local budget = state.maxConnecting - state.connecting
@@ -158,7 +158,7 @@ function QueueCore.pickAdmissions(state, entries, reserved)
         if free <= 0 or budget <= 0 then
             break
         end
-        if free >= QueueCore.slotsNeeded(entry.base or entry.priority, reserved) then
+        if not entry.goneAt and free >= QueueCore.slotsNeeded(entry.base or entry.priority, reserved) then
             picked[#picked + 1] = entry
             free = free - 1
             budget = budget - 1

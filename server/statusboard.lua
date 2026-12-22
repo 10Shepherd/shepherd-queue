@@ -1,11 +1,10 @@
 Shepherd = Shepherd or {}
 
 -- One Discord message, posted once through a webhook and then edited in place.
+-- opts.render(state) returns the embed; opts.kind keeps different boards apart.
 -- The message ID is kept in resource KVP so restarts keep editing the same message.
 local StatusBoard = {}
 StatusBoard.__index = StatusBoard
-
-local GREEN, ORANGE = 5763719, 15105570
 
 function StatusBoard.webhookId(url)
     return tostring(url):match('/webhooks/(%d+)/')
@@ -15,11 +14,10 @@ function StatusBoard.new(opts)
     local self = setmetatable({
         url = opts.url,
         username = opts.username,
-        intervalSeconds = opts.intervalSeconds,
-        t = opts.t,
+        render = opts.render,
         rt = opts.runtime,
         logger = opts.logger,
-        kvpKey = 'statusboard:' .. tostring(StatusBoard.webhookId(opts.url)),
+        kvpKey = (opts.kind or 'statusboard') .. ':' .. tostring(StatusBoard.webhookId(opts.url)),
         busy = false,
     }, StatusBoard)
     local stored = self.rt.kvpGet(self.kvpKey)
@@ -28,36 +26,22 @@ function StatusBoard.new(opts)
 end
 
 function StatusBoard:payload(state)
-    local t = self.t
-    local hours = state.uptimeSeconds // 3600
-    local minutes = (state.uptimeSeconds % 3600) // 60
-    local fields = {
-        { name = t('STATUS_PLAYERS'), value = ('%d / %d'):format(state.players, state.maxPlayers), inline = true },
-        { name = t('STATUS_QUEUE'), value = tostring(state.queued), inline = true },
-        { name = t('STATUS_LOADING'), value = tostring(state.loading), inline = true },
-        { name = t('STATUS_WAIT'), value = state.wait, inline = true },
-        {
-            name = t('STATUS_UPTIME'),
-            value = t('STATUS_UPTIME_VALUE', { HOURS = hours, MINUTES = minutes }),
-            inline = true,
-        },
-    }
-    local status = state.restarting and t('STATUS_RESTARTING') or t('STATUS_ONLINE')
     return {
         username = self.username,
         allowed_mentions = { parse = {} },
-        embeds = {
-            {
-                title = state.serverName,
-                description = status .. '\n' .. t(
-                    'STATUS_UPDATED',
-                    { TIME = ('<t:%d:R>'):format(state.unixTime), SECONDS = self.intervalSeconds }
-                ),
-                color = state.restarting and ORANGE or GREEN,
-                fields = fields,
-            },
-        },
+        embeds = { self.render(state) },
     }
+end
+
+-- A separate, one-off message (used for the daily summary).
+function StatusBoard:post(embed)
+    local body =
+        self.rt.json.encode({ username = self.username, allowed_mentions = { parse = {} }, embeds = { embed } })
+    self.rt.send(self.url, function(status)
+        if status ~= 204 and status ~= 200 then
+            self.logger.warn(('board post returned HTTP %s'):format(tostring(status)))
+        end
+    end, 'POST', body, { ['Content-Type'] = 'application/json' })
 end
 
 function StatusBoard:publish(state)
@@ -72,11 +56,11 @@ function StatusBoard:publish(state)
         self.rt.send(self.url .. '/messages/' .. self.messageId, function(status)
             self.busy = false
             if status == 404 then
-                self.logger.info('status board message was deleted; posting a new one')
+                self.logger.info('board message was deleted; posting a new one')
                 self.messageId = nil
                 self.rt.kvpSet(self.kvpKey, '')
             elseif status ~= 200 then
-                self.logger.debug(('status board edit returned HTTP %s'):format(tostring(status)))
+                self.logger.debug(('board edit returned HTTP %s'):format(tostring(status)))
             end
         end, 'PATCH', body, headers)
         return
@@ -85,7 +69,7 @@ function StatusBoard:publish(state)
     self.rt.send(self.url .. '?wait=true', function(status, responseBody)
         self.busy = false
         if status ~= 200 then
-            self.logger.warn(('status board post returned HTTP %s'):format(tostring(status)))
+            self.logger.warn(('board post returned HTTP %s'):format(tostring(status)))
             return
         end
         local ok, data = pcall(self.rt.json.decode, responseBody or '')

@@ -48,8 +48,54 @@ function Util.escapeMarkdown(text)
     return (text:gsub('@', '@\u{200B}'))
 end
 
+-- Discord IDs encode their creation time: milliseconds since 2015-01-01 in the top bits.
+function Util.discordCreatedAt(discordId)
+    local id = math.tointeger(tonumber(discordId))
+    if not id or id <= 0 then
+        return nil
+    end
+    return ((id >> 22) + 1420070400000) // 1000
+end
+
+function Util.isArray(value)
+    return type(value) == 'table' and (#value > 0 or next(value) == nil)
+end
+
+function Util.deepEqual(a, b)
+    if type(a) ~= 'table' or type(b) ~= 'table' then
+        return a == b
+    end
+    for k, v in pairs(a) do
+        if not Util.deepEqual(v, b[k]) then
+            return false
+        end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+-- Replace dst's contents with src's while keeping dst's nested map tables, so code holding them sees the change.
+function Util.replaceInto(dst, src)
+    for key in pairs(dst) do
+        if src[key] == nil then
+            dst[key] = nil
+        end
+    end
+    for key, value in pairs(src) do
+        if type(value) == 'table' and type(dst[key]) == 'table' and not Util.isArray(value) then
+            Util.replaceInto(dst[key], value)
+        else
+            dst[key] = value
+        end
+    end
+end
+
 function Util.newLogger(prefix, debugEnabled)
-    local logger = {}
+    local logger = { debugEnabled = debugEnabled == true }
     local function emit(level, color, message)
         print(('^%s[%s] %s^7 %s'):format(color, prefix, level, tostring(message)))
     end
@@ -63,7 +109,7 @@ function Util.newLogger(prefix, debugEnabled)
         emit('error', '1', message)
     end
     function logger.debug(message)
-        if debugEnabled then
+        if logger.debugEnabled then
             emit('debug', '6', message)
         end
     end

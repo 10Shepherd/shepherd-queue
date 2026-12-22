@@ -9,7 +9,7 @@ local fivem = {
     'GetPlayerIdentifiers', 'GetPlayerName', 'GetPlayers', 'GetNumPlayerIndices',
     'AddEventHandler', 'RegisterCommand', 'ExecuteCommand', 'TriggerEvent', 'TriggerClientEvent',
     'GetResourceState', 'StopResource', 'StartResource', 'PerformHttpRequest', 'SetHttpHandler',
-    'GetResourceKvpString', 'SetResourceKvp',
+    'GetResourceKvpString', 'SetResourceKvp', 'LoadResourceFile', 'IsPrincipalAceAllowed',
 }
 
 files['config.lua'] = { globals = { 'Config' } }

@@ -13,7 +13,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **No duplicates.** There is one entry per Rockstar license. A reconnect takes over the existing entry and keeps its place. The older attempt is told it was superseded.
 - **Server-authoritative admission.**
   - The slot is counted as "loading" until the server sees `playerJoining`, the player leaves, or `ConnectingTimeoutSeconds` passes.
-  - Departed or cancelled players are removed within a second.
+  - A player who loses connection while waiting keeps their place for 3 minutes (`QueueGrace`), so a game crash or a Wi-Fi drop doesn't cost them their spot. They are skipped while they are away. Players who cancel are removed when the grace period ends.
   - A stale `playerDropped` from an older session cannot remove a newer connection.
 - **Load-in throttle.** `MaxConnecting` limits how many admitted players may be loading in at once.
 - **Requirements**: Discord and/or Steam identifiers can be required, and an optional **whitelist** requires one of the ranked roles. The whitelist fails closed: if Discord can't be reached, whitelisted servers reject the player and ask them to retry.
@@ -29,6 +29,12 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 - **Status board** (optional). One Discord message, edited every minute, showing whether the server is online, players, queue size, players loading in, the estimated wait and uptime.
 - **Translations.** Every message comes in English, German, French and Spanish, and you can add your own language.
 - **Update notice** (optional, on by default). At start it asks GitHub once whether a newer release exists and logs a line if so.
+- **Minimum Discord account age** (optional). Rejects Discord accounts younger than N days, which stops throwaway accounts made to dodge bans. The creation date is encoded in every Discord ID, so this needs no lookup.
+- **Playtime priority** (optional, needs oxmysql). Regulars get a small boost: for example 10 hours played is worth 25 points, 200 hours 100 points.
+- **Restart priority** (optional, needs oxmysql). After a restart, players who were online when the server went down get priority for 10 minutes, so they get their slots back before newcomers fill them.
+- **Staff stats board** (optional). A second Discord message for a staff-only channel with today's peak players, unique players, average and longest wait, busiest queue hour, crashes, kicks and rejections. At midnight it posts a summary of the day.
+- **Config reload.** `queue reload` (or `shepherd reload`) applies `config.lua` changes without a restart.
+- **Health check.** `shepherd check` in shepherd-discord also checks the queue's webhooks, database and settings.
 - **Crash priority.** A player whose game crashes gets boosted priority for 10 minutes, once. Crashes, "stopped working" errors and timeouts count; quitting, kicks and server restarts don't.
 - **Optional extras.**
   - The queue length can be shown in the server name.
@@ -41,6 +47,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 
 - **FXServer**: a current FiveM server artifact, with Lua 5.4 and `fx_version 'cerulean'`. The resource uses deferrals and the server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`. It has been tested on a live FXServer. See [Testing](#testing) to check your own setup.
 - **[shepherd-discord](https://github.com/10Shepherd/shepherd-discord)**: required, and declared as a `dependency` in the manifest. It provides role lookups. Configure it first.
+- **[oxmysql](https://github.com/communityox/oxmysql)**: optional. Only `PlaytimePriority`, `RestartPriority` and saving the staff stats across restarts use it. Without those, the resource needs no database.
 - **Steam requirement**: if `Requirements.Steam = true`, the server needs `set steam_webApiKey "..."`, or nobody will have a `steam:` identifier.
 
 ## Installation
@@ -71,7 +78,23 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
    ```cfg
    set shepherd_queue_status_webhook "https://discord.com/api/webhooks/<id>/<token>"
    ```
-8. Optional, for the HTTP API: set `HttpApi.Enabled = true` and a long random key (at least 16 characters, kept secret):
+8. Optional, for the staff stats board: make a channel only staff can see (channel settings → Permissions: turn off **View Channel** for `@everyone` and turn it on for your admin roles). Create a webhook in that channel, set `AdminBoard.Enabled = true`, and add the URL:
+
+   ```cfg
+   set shepherd_queue_admin_webhook "https://discord.com/api/webhooks/<id>/<token>"
+   ```
+
+   Use a different channel from the public status board. Who can see the board is decided only by the Discord channel's permissions.
+9. Optional, for `PlaytimePriority`, `RestartPriority` or saved stats: install [oxmysql](https://github.com/communityox/oxmysql), set its `mysql_connection_string`, and start it before the queue:
+
+   ```cfg
+   ensure oxmysql
+   ensure shepherd-discord
+   ensure shepherd-queue
+   ```
+
+   The queue creates its two tables itself (see [Database](#database)).
+10. Optional, for the HTTP API: set `HttpApi.Enabled = true` and a long random key (at least 16 characters, kept secret):
 
    ```cfg
    set shepherd_queue_api_key "change-me-to-a-long-random-string"
@@ -89,6 +112,8 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `OnlyActiveWhenFull` | `false` | Skip the queue while there is room. `MaxConnecting` is not applied in that case. |
 | `Requirements.Discord` / `.Steam` | `true` / `true` | Required identifiers. Same defaults as the original. |
 | `WhitelistRequired` | `false` | Require at least one role from `Rankings`. |
+| `MinAccountAgeDays` | `0` | Reject Discord accounts younger than this many days, with `MSG_ACCOUNT_TOO_NEW`. `0` turns it off. Players without a Discord ID are handled by `Requirements.Discord`, not by this. |
+| `QueueGrace.Enabled` / `.Seconds` | `true`, `180` | How long a disconnected player keeps their place (10–900 seconds). |
 | `Hostname.Enabled` / `.Format` / `.IntervalSeconds` | `true`, `'[{QUEUE_SIZE} in queue] {HOSTNAME}'`, `30` | Server-name prefix while people are waiting. |
 | `ManageHardcap` | `true` | Stop `hardcap` on start and restart it on stop. |
 | `ReservedSlots.Count` / `.MaxPriority` | `0`, `100` | Keep the last `Count` slots for players whose priority is `MaxPriority` or better. `0` turns it off. |
@@ -98,6 +123,9 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `ConnectRateLimit.Enabled` / `.MaxAttempts` / `.WindowSeconds` | `true`, `5`, `60` | Connection attempts allowed per Rockstar license per window. Extra attempts see `MSG_TOO_FAST`. |
 | `TimePriority.Enabled` / `.PointsPerMinute` / `.MaxBonus` | `false`, `10`, `0` | Each full minute waited lowers the player's priority number by `PointsPerMinute`, up to `MaxBonus` (`0` = no cap). Staff moves (`queue front`) always stay first. |
 | `HttpApi.Enabled` | `false` | Turn on the bot endpoints. Needs the `shepherd_queue_api_key` convar. |
+| `AdminBoard.Enabled` / `.IntervalSeconds` / `.DailySummary` / `.SaveStats` / `.ServerName` / `.Username` | `false`, `300`, `true`, `true`, `''`, `'Server stats'` | The staff stats board (see below). `IntervalSeconds` is at least 60. `SaveStats` keeps today's numbers across restarts when oxmysql runs. |
+| `PlaytimePriority.Enabled` / `.Tiers` | `false`, 10 h → 25, 50 h → 50, 200 h → 100 | The best tier a player reaches is subtracted from their rank priority. Needs oxmysql. |
+| `RestartPriority.Enabled` / `.Priority` / `.WindowSeconds` / `.MaxDowntimeSeconds` | `false`, `20`, `600`, `900` | Priority for players who were online before a restart, used if it beats their own rank. It lasts `WindowSeconds` after start. If the server was down longer than `MaxDowntimeSeconds`, it counts as a fresh start and nobody gets it. Needs oxmysql. |
 | `CrashPriority.Enabled` / `.WindowSeconds` / `.Priority` / `.Reasons` | `true`, `600`, `10`, `{ 'crash', 'stopped working', 'timed out' }` | Boost for players who crashed (see below). |
 | `Webhook.Enabled` / `.Username` | `false`, `'Queue'` | Post events to the `shepherd_queue_webhook` convar URL. |
 | `Debug` | `false` | Extra logging. |
@@ -128,7 +156,10 @@ Exports (server-side):
 | `GetQueueSize()` | Number of players waiting. |
 | `GetQueuePosition(src)` | 1-based position of a connecting player (by server ID), or `nil`. |
 | `GetConnectingCount()` | Admitted players who are still loading in. |
-| `GetQueueList()` | Array, in queue order, of `{ position, source, name, priority, waitingSeconds }`. |
+| `GetQueueList()` | Array, in queue order, of `{ position, source, name, priority, waitingSeconds, disconnected }`. `disconnected` is `true` while a player's place is held by `QueueGrace`. |
+| `GetPlaytimeMinutes(src)` | Total minutes played by an in-game player, including the current session, or `nil` without `PlaytimePriority`'s database. |
+| `ReloadConfig()` | Reloads `config.lua`; returns the lines it printed. |
+| `HealthCheck()` | Used by `shepherd check`. Array of `{ level, text }`. |
 
 Staff command (restricted; grant `command.queue` with `add_ace`):
 
@@ -137,6 +168,7 @@ Staff command (restricted; grant `command.queue` with `add_ace`):
 | `queue` or `queue list` | Lists waiting players with their ID, priority and time waited. |
 | `queue front <id or #position>` | Moves a player to the front. They stay there if they reconnect. |
 | `queue kick <id or #position> [reason]` | Removes a player from the queue and shows them the reason, or `MSG_KICKED`. |
+| `queue reload` | Reloads `config.lua`. Changes that need a restart (turning a feature on or off, the command name, the hostname interval, `ManageHardcap`) are listed. Everything else, including rankings, priorities, requirements and messages, applies at once. A file with an error changes nothing. |
 
 Players are picked by the ID shown in `queue list` (their temporary connecting ID) or by position, for example `queue kick #3 Whitelist only tonight`.
 
@@ -190,6 +222,40 @@ Estimated wait about 4 min    Uptime 3h 12m
 
 One edit a minute is far below Discord's webhook rate limits.
 
+## Staff stats board
+
+The same kind of edited message as the status board, posted through a separate webhook (`shepherd_queue_admin_webhook`) to a staff-only channel. It updates every `IntervalSeconds` (5 minutes by default):
+
+```
+Flock RP · staff stats
+Today (2026-12-22) · updated 2 minutes ago
+
+Peak players 48 at 21:14    Unique players 131    Let in from queue 96
+Average wait 3m 40s         Longest wait 14m 2s   Longest queue 11 at 21:10
+Busiest queue hour 20:00–21:00 (38 queued)        Crashes 7    Queue kicks 1
+Rejected  account too new 2, reconnect spam 1, whitelist 4
+```
+
+- **Day boundaries** use the server's local time. At midnight, with `DailySummary = true`, the finished day is posted as a separate message, and the board starts again from zero.
+- **Restarts.** With oxmysql and `SaveStats = true`, today's numbers are saved every 5 minutes and on stop, and loaded at start. Without the database they start from zero after a restart.
+- **Waits** count players let in from the queue, from joining the queue to being let in. "Busiest queue hour" counts players joining the queue in each hour.
+- **Unique players** counts Rockstar licenses that finished joining today. No names or identifiers are shown.
+- **Privacy.** Only Discord channel permissions decide who sees the board. Use a channel where `@everyone` can't view it, and never reuse the public status board's webhook.
+
+## Database
+
+`PlaytimePriority`, `RestartPriority` and `AdminBoard.SaveStats` use oxmysql. The queue creates two small tables at start, if they don't exist:
+
+| Table | Holds |
+| --- | --- |
+| `shepherd_queue_playtime` | `license`, `minutes`, `last_seen`: one row per player. |
+| `shepherd_queue_state` | `name`, `value`, `updated_at`: the list of licenses online at the last snapshot (`online`) and today's stats (`stats`). |
+
+- Playtime is counted from `playerJoining` to `playerDropped`, saved every minute and when a player leaves or the resource stops. Minutes are added with one `INSERT ... ON DUPLICATE KEY UPDATE`, so two servers can share the table.
+- The online snapshot is saved every minute and on stop. "Down for longer than `MaxDowntimeSeconds`" is measured from the last snapshot.
+- All queries use parameters (`?`), and are listed in `server/db.lua`.
+- If oxmysql isn't started, these features are switched off with a warning. The queue itself keeps working. If the database stops answering, a lookup gives up after 10 seconds and the player is queued without the bonus.
+
 ## HTTP API for a Discord bot
 
 FiveM can't receive Discord slash commands itself, so your own bot asks the server instead. With `HttpApi.Enabled = true` and the `shepherd_queue_api_key` convar set, the resource answers read-only `GET` requests on the server's normal port:
@@ -220,13 +286,13 @@ await interaction.reply({
 
 ## How admission works
 
-Once per second the scheduler does four things:
+Once per second the scheduler does five things:
 
-1. It removes queue entries whose player has gone.
+1. It marks queued players who have disconnected as away (their place is held for `QueueGrace.Seconds`), and removes those whose grace period has run out. With `QueueGrace` off, they are removed at once.
 2. It releases loading slots for players who left or timed out.
 3. It works out the free slots (`maxClients − joinedPlayers − loading`) and the load-in budget (`MaxConnecting − loading`).
 4. With `TimePriority`, it first re-sorts the queue using each player's rank priority minus their waiting bonus.
-5. It admits players from the front of the queue until either runs out. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
+5. It admits players from the front of the queue until either runs out, skipping players who are away. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
 
 An admitted player stays "loading" until `playerJoining` fires for their license. A new arrival is considered immediately, so there is no one-second delay when a slot is free.
 
@@ -240,13 +306,13 @@ When a player who was **in the game** disconnects, the queue checks FiveM's drop
 - Requirements and the whitelist still apply.
 - Players who quit normally, get kicked or banned, or were only waiting in the queue get nothing.
 - Timeouts count by default, so a player whose connection drops long enough to time out also gets the boost. Remove `'timed out'` from `Reasons` if you only want real crashes.
-- **Server restarts don't carry it over.** The crash list lives in memory, so restarting the server (or the queue resource) clears it.
+- **Server restarts don't carry it over.** The crash list lives in memory, so restarting the server (or the queue resource) clears it. For restarts, use `RestartPriority` instead.
 
 The console logs `<name> crashed; crash priority for 10 minutes` when a crash is detected. To check your server's exact drop-reason wording, set `Debug = true`: every in-game drop is then logged as `<name> dropped: <reason>`. Add any extra wording you see to `Reasons`.
 
 ## Languages
 
-All player-facing text lives in `locales/`: English (`en`), German (`de`), French (`fr`) and Spanish (`es`). Pick one with `Locale` in `config.lua`. An unknown code falls back to English, with a warning in the console. Webhook posts and the status board are translated too; console logs and staff command output stay in English.
+All player-facing text lives in `locales/`: English (`en`), German (`de`), French (`fr`) and Spanish (`es`). Pick one with `Locale` in `config.lua`. An unknown code falls back to English, with a warning in the console. Webhook posts, the status board and the staff stats board are translated too; console logs and staff command output stay in English.
 
 The German, French and Spanish files were written without a native speaker's review. Corrections are welcome.
 
@@ -270,8 +336,14 @@ Any key you leave out falls back to English.
 - The status board webhook URL is a secret like the others. It is read only from the `shepherd_queue_status_webhook` convar, must be a `discord.com` webhook URL, and the board never mentions or pings anyone.
 - The update check (`UpdateCheck`) sends one anonymous `GET` to `api.github.com` at start. It sends no server or player data, and it can be turned off.
 - Identifiers come only from FiveM, matched by exact prefix: `license:` never matches `license2:`.
+- The staff stats board uses its own `shepherd_queue_admin_webhook` convar, kept apart from the public board. It shows counts only: no names, licenses or Discord IDs.
+- A place held by `QueueGrace` is tied to the Rockstar license, so only the same player can take it back.
+- The account age is read from the Discord ID FiveM verified for that player, so a client can't fake it.
+- The database stores Rockstar license identifiers and minutes played, nothing else about players. Queries are parameterized.
 
 ## Troubleshooting
+
+Run `shepherd check` first: it checks the queue's webhooks, the database, the Steam key, `hardcap` and the ranking roles.
 
 | Symptom | Fix |
 | --- | --- |
@@ -290,7 +362,9 @@ To check your setup on your own server:
 2. Connect with a second account and check the `[Queue] ... [1/1]` message and the hostname prefix.
 3. Have the first account leave, and confirm the second is admitted.
 4. While queued, cancel and reconnect, and confirm there is still one entry (`GetQueueSize()` = 1).
-5. Stop the resource while someone waits, and confirm they get the restart message and `hardcap` is running again.
+5. While queued, close FiveM and reconnect within 3 minutes, and confirm you are back in the same place (`queue list` shows `(disconnected, place held)` while you are away).
+6. Stop the resource while someone waits, and confirm they get the restart message and `hardcap` is running again.
+7. Run `shepherd check` and `queue reload`, and confirm both report no errors.
 
 ## Migrating from Bad-DiscordQueue
 

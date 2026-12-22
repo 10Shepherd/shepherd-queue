@@ -3,7 +3,7 @@ game 'gta5'
 
 name 'shepherd-queue'
 description 'Discord-role priority connection queue for FiveM servers'
-version '1.1.0'
+version '1.2.0'
 author '10Shepherd'
 repository 'https://github.com/10Shepherd/shepherd-queue'
 
@@ -26,6 +26,8 @@ server_scripts {
     'server/ratelimit.lua',
     'server/priority.lua',
     'server/webhook.lua',
+    'server/db.lua',
+    'server/stats.lua',
     'server/httpapi.lua',
     'server/statusboard.lua',
     'server/main.lua',
