@@ -27,11 +27,25 @@ function Util.template(text, vars)
     )
 end
 
+function Util.truncate(text, maxChars)
+    text = tostring(text)
+    if not utf8.len(text) then
+        text = text:gsub('[\128-\255]', '?')
+    end
+    local cut = utf8.offset(text, maxChars + 1)
+    return cut and text:sub(1, cut - 1) or text
+end
+
+-- Player names are user-controlled: strip colour codes and control characters before logging.
+function Util.safeName(name)
+    local text = tostring(name):gsub('%^%d', ''):gsub('%c', ' ')
+    return Util.truncate(text, 64)
+end
+
 function Util.escapeMarkdown(text)
-    text = tostring(text):gsub('[\r\n]', ' ')
+    text = Util.truncate((tostring(text):gsub('[\r\n]', ' ')), 100)
     text = text:gsub('([\\`*_~|>#%[%]%(%)])', '\\%1')
-    text = text:gsub('@', '@\u{200B}')
-    return text:sub(1, 100)
+    return (text:gsub('@', '@\u{200B}'))
 end
 
 function Util.newLogger(prefix, debugEnabled)

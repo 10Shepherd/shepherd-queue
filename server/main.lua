@@ -217,7 +217,7 @@ AddEventHandler('playerConnecting', function(playerName, _, deferrals)
         return
     end
 
-    local name = tostring(playerName or GetPlayerName(src) or license)
+    local name = Util.safeName(playerName or GetPlayerName(src) or license)
 
     local crashExpires = crashed[license]
     if crashExpires and crashExpires > GetGameTimer() and settings.crash.priority < rank.priority then
@@ -293,12 +293,12 @@ AddEventHandler('playerDropped', function(reason)
     end
     if inGame[license] == src then
         inGame[license] = nil
-        logger.debug(('%s dropped: %s'):format(tostring(GetPlayerName(src)), tostring(reason)))
+        logger.debug(('%s dropped: %s'):format(Util.safeName(GetPlayerName(src) or license), tostring(reason)))
         if settings.crash.enabled and Priority.isCrash(reason, settings.crash.reasons) then
             crashed[license] = GetGameTimer() + settings.crash.windowMs
             logger.info(
                 ('%s crashed; crash priority for %d minutes'):format(
-                    tostring(GetPlayerName(src)),
+                    Util.safeName(GetPlayerName(src) or license),
                     settings.crash.windowMs // 60000
                 )
             )
