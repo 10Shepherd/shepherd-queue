@@ -1,0 +1,185 @@
+Shepherd = Shepherd or {}
+
+local ConfigCheck = {}
+
+local DEFAULT_MESSAGES = {
+    MSG_CONNECTING = 'You are in queue [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+    MSG_CONNECTED = 'You are up! Connecting now...',
+    MSG_DISCORD_REQUIRED = 'Your Discord was not detected. Discord is required to play on this server.',
+    MSG_STEAM_REQUIRED = 'Your Steam was not detected. Steam is required to play on this server.',
+    MSG_LICENSE_REQUIRED = 'Your Rockstar license was not detected. Please restart FiveM.',
+    MSG_NOT_WHITELISTED = 'You do not have a Discord role that is whitelisted for this server.',
+    MSG_DISCORD_UNAVAILABLE = 'We could not verify your Discord roles right now. Please try again in a minute.',
+    MSG_SUPERSEDED = 'You connected again from another session; this attempt was cancelled.',
+    MSG_RESTARTING = 'The queue is restarting. Please reconnect.',
+    MSG_CRASH_PRIORITY = 'Welcome back! You have crash priority [{QUEUE_NUM}/{QUEUE_MAX}]: ',
+}
+
+local function number(value, default, min, max)
+    local n = tonumber(value)
+    if n == nil then
+        return default
+    end
+    if min and n < min then
+        n = min
+    end
+    if max and n > max then
+        n = max
+    end
+    return n
+end
+
+local function bool(value, default)
+    if value == nil then
+        return default
+    end
+    return value == true
+end
+
+local function roleRef(value)
+    if type(value) == 'string' and value ~= '' then
+        return value
+    end
+    if math.type(value) == 'integer' and value > 0 then
+        return string.format('%d', value)
+    end
+    return nil
+end
+
+local function normalizeRankings(raw, errors)
+    local rankings = {}
+    if type(raw) ~= 'table' then
+        return rankings
+    end
+    local function add(label, role, priority, message)
+        local ref, prio = roleRef(role), tonumber(priority)
+        if not ref or not prio then
+            errors[#errors + 1] = ('Rankings %s: needs a role and a numeric priority'):format(label)
+            return
+        end
+        rankings[#rankings + 1] = {
+            role = ref,
+            priority = prio,
+            message = type(message) == 'string' and message ~= '' and message or nil,
+        }
+    end
+
+    if #raw > 0 then
+        for index, entry in ipairs(raw) do
+            if type(entry) == 'table' then
+                add('[' .. index .. ']', entry.role, entry.priority, entry.message)
+            else
+                errors[#errors + 1] = ('Rankings[%d] must be a table'):format(index)
+            end
+        end
+    else
+        for key, entry in pairs(raw) do
+            if type(entry) == 'table' then
+                add('[' .. tostring(key) .. ']', key, entry[1] or entry.priority, entry[2] or entry.message)
+            else
+                add('[' .. tostring(key) .. ']', key, entry, nil)
+            end
+        end
+    end
+
+    table.sort(rankings, function(a, b)
+        if a.priority ~= b.priority then
+            return a.priority < b.priority
+        end
+        return a.role < b.role
+    end)
+    return rankings
+end
+
+ConfigCheck.RENAMED = {
+    Default_Prio = 'use DefaultPriority',
+    AllowedPerTick = 'use MaxConnecting',
+    onlyActiveWhenFull = 'use OnlyActiveWhenFull',
+    HostDisplayQueue = 'use Hostname.Enabled',
+    CheckForGhostUsers = 'departed players are now removed every second',
+}
+
+function ConfigCheck.normalize(raw)
+    local errors, warnings = {}, {}
+    raw = type(raw) == 'table' and raw or {}
+    local requirements = type(raw.Requirements) == 'table' and raw.Requirements or {}
+    local hostname = type(raw.Hostname) == 'table' and raw.Hostname or {}
+    local webhook = type(raw.Webhook) == 'table' and raw.Webhook or {}
+    local crash = type(raw.CrashPriority) == 'table' and raw.CrashPriority or {}
+    local displays = type(raw.Displays) == 'table' and raw.Displays or {}
+    local messages = type(displays.Messages) == 'table' and displays.Messages or {}
+
+    local settings = {
+        defaultPriority = number(raw.DefaultPriority, 500000),
+        maxConnecting = math.floor(number(raw.MaxConnecting, 1, 1, 64)),
+        connectingTimeoutMs = number(raw.ConnectingTimeoutSeconds, 180, 30, 1800) * 1000,
+        updateIntervalMs = number(raw.UpdateIntervalSeconds, 3, 1, 30) * 1000,
+        onlyActiveWhenFull = bool(raw.OnlyActiveWhenFull, false),
+        requireDiscord = bool(requirements.Discord, true),
+        requireSteam = bool(requirements.Steam, true),
+        whitelistRequired = bool(raw.WhitelistRequired, false),
+        hostname = {
+            enabled = bool(hostname.Enabled, true),
+            format = type(hostname.Format) == 'string' and hostname.Format or '[{QUEUE_SIZE} in queue] {HOSTNAME}',
+            intervalMs = number(hostname.IntervalSeconds, 30, 5, 600) * 1000,
+        },
+        manageHardcap = bool(raw.ManageHardcap, true),
+        crash = {
+            enabled = bool(crash.Enabled, true),
+            windowMs = number(crash.WindowSeconds, 600, 30, 3600) * 1000,
+            priority = number(crash.Priority, 10),
+            reasons = {},
+        },
+        webhook = {
+            enabled = bool(webhook.Enabled, false),
+            username = type(webhook.Username) == 'string' and webhook.Username or 'Queue',
+        },
+        debug = bool(raw.Debug, false),
+        prefix = type(displays.Prefix) == 'string' and displays.Prefix or '[Queue]',
+        frames = {},
+        messages = {},
+        rankings = normalizeRankings(raw.Rankings, errors),
+    }
+
+    if type(displays.ConnectingLoop) == 'table' then
+        for _, frame in ipairs(displays.ConnectingLoop) do
+            if type(frame) == 'string' then
+                settings.frames[#settings.frames + 1] = frame
+            end
+        end
+    end
+    if #settings.frames == 0 then
+        settings.frames[1] = ''
+    end
+
+    local reasons = type(crash.Reasons) == 'table' and crash.Reasons or { 'crash', 'stopped working', 'timed out' }
+    for _, pattern in ipairs(reasons) do
+        if type(pattern) == 'string' and pattern ~= '' then
+            settings.crash.reasons[#settings.crash.reasons + 1] = pattern:lower()
+        end
+    end
+    if settings.crash.enabled and #settings.crash.reasons == 0 then
+        warnings[#warnings + 1] = 'CrashPriority.Reasons is empty, so nobody will get crash priority'
+    end
+
+    for key, default in pairs(DEFAULT_MESSAGES) do
+        settings.messages[key] = type(messages[key]) == 'string' and messages[key] or default
+    end
+
+    if settings.whitelistRequired and #settings.rankings == 0 then
+        errors[#errors + 1] = 'WhitelistRequired is true but Rankings is empty: nobody could join'
+    end
+    if raw.Webhook ~= nil and type(raw.Webhook) == 'string' and raw.Webhook ~= '' then
+        warnings[#warnings + 1] =
+            'A webhook URL in config.lua is ignored. Use `set shepherd_queue_webhook "..."` in server.cfg'
+    end
+    for oldKey, advice in pairs(ConfigCheck.RENAMED) do
+        if raw[oldKey] ~= nil then
+            warnings[#warnings + 1] = ('%s is no longer read: %s'):format(oldKey, advice)
+        end
+    end
+
+    return settings, errors, warnings
+end
+
+Shepherd.ConfigCheck = ConfigCheck

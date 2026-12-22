@@ -1,0 +1,20 @@
+fx_version 'cerulean'
+game 'gta5'
+
+name 'shepherd-queue'
+description 'Discord-role priority connection queue for FiveM servers'
+version '1.0.0'
+
+server_only 'yes'
+
+dependency 'shepherd-discord'
+
+server_scripts {
+    'config.lua',
+    'server/util.lua',
+    'server/config_check.lua',
+    'server/queue_core.lua',
+    'server/priority.lua',
+    'server/webhook.lua',
+    'server/main.lua',
+}
