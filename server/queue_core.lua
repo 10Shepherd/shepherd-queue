@@ -89,7 +89,13 @@ function QueueCore:reprioritize(effective)
             entry.priority = effective(entry)
         end
     end
-    table.sort(self.order, before)
+    -- Runs every second and rarely changes the order, so only sort when it did.
+    for i = 2, #self.order do
+        if before(self.order[i], self.order[i - 1]) then
+            table.sort(self.order, before)
+            return
+        end
+    end
 end
 
 function QueueCore:get(key)
