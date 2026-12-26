@@ -50,7 +50,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
   - Queue events can be posted to a Discord webhook, rate-limited and with mentions disabled.
   - The resource can stop and restart the stock `hardcap` resource.
 - **Clean shutdown.** When the resource stops, waiting players are told to reconnect, the hostname is restored and `hardcap` is restarted.
-- **Server only.** There is no client script.
+- **Server-side logic.** The only client script draws the staff menu; the server checks every action.
 
 ## Requirements and supported versions
 
@@ -70,6 +70,7 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 3. Add the following to `server.cfg`:
 
    ```cfg
+   ensure ox_lib             # shows this resource's in-game messages
    ensure shepherd-discord
    ensure shepherd-queue
    # optional, keep secret:
@@ -197,7 +198,7 @@ Staff command (restricted; grant `command.queue` with `add_ace`):
 
 | Command | Does |
 | --- | --- |
-| `queue` or `queue list` | Lists waiting players with their ID, priority and time waited. |
+| `queue` or `queue list` | In game, opens a menu of waiting players: pick one to move them to the front, kick them or give them a priority pass. It can also lock and unlock the queue. In the server console it prints the list. |
 | `queue front <id or #position>` | Moves a player to the front. They stay there if they reconnect. |
 | `queue kick <id or #position> [reason]` | Removes a player from the queue and shows them the reason, or `MSG_KICKED`. |
 | `queue lock [max priority] [message]` | Only players with that priority or better (default `QueueLock.DefaultMaxPriority`) may join; everyone else sees your message, or `MSG_LOCKED`. Waiting players who no longer qualify are removed with the message. The lock survives restarts. |
@@ -490,7 +491,7 @@ Any key you leave out falls back to English.
 
 - The webhook URL is a secret. It is read only from the `shepherd_queue_webhook` convar (set with `set`, not `setr` or `sets`), and it must be a `discord.com` webhook URL.
 - Player names in webhook posts are escaped, and `allowed_mentions` is empty, so a player called `@everyone` pings nobody.
-- No client code. The original client-sent `DiscordQueue:Activated` event, which any client could fire, is replaced by the server's own `playerJoining` event.
+- The client script only draws the staff menu. Its one server event, `shepherd-queue:menuAction`, needs the same `command.queue` permission as the command and is checked on the server. The original client-sent `DiscordQueue:Activated` event, which any client could fire, is replaced by the server's own `playerJoining` event.
 - The staff command is registered as restricted, so only principals you grant `command.queue` can use it.
 - The HTTP API is off by default. It only reads, needs the secret key on every request (compared in constant time), and reveals nothing but queue counts and the position for a Discord ID. It's served on the public game port, so use a long random key, and don't paste it into client-side code.
 - The reconnect rate limit is keyed by Rockstar license, so one player can't use it to lock out another.

@@ -7,9 +7,15 @@ version '1.4.0'
 author '10Shepherd'
 repository 'https://github.com/10Shepherd/shepherd-queue'
 
-server_only 'yes'
+lua54 'yes'
 
 dependency 'shepherd-discord'
+
+-- Only these two reach players. config.lua and everything else stays on the server.
+client_scripts {
+    '@ox_lib/init.lua',
+    'client/menu.lua',
+}
 
 server_scripts {
     'config.lua',

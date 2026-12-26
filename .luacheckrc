@@ -10,10 +10,12 @@ local fivem = {
     'AddEventHandler', 'RegisterCommand', 'ExecuteCommand', 'TriggerEvent', 'TriggerClientEvent',
     'GetResourceState', 'StopResource', 'StartResource', 'PerformHttpRequest', 'SetHttpHandler',
     'GetResourceKvpString', 'SetResourceKvp', 'LoadResourceFile', 'IsPrincipalAceAllowed', 'IsPlayerAceAllowed', 'GetInvokingResource', 'DropPlayer',
+    'RegisterNetEvent',
 }
 
 files['config.lua'] = { globals = { 'Config' } }
 files['server'] = { read_globals = fivem, globals = { 'Shepherd' } }
+files['client'] = { read_globals = { 'lib', 'source', 'RegisterNetEvent', 'TriggerServerEvent' } }
 files['locales'] = { globals = { 'Shepherd' }, max_line_length = false }
 files['server/main.lua'] = { read_globals = { 'Config' } }
 files['server/config_check.lua'] = { read_globals = { 'Config' } }

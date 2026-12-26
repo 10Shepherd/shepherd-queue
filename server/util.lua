@@ -140,4 +140,45 @@ function Util.newLogger(prefix, debugEnabled)
     return logger
 end
 
+-- Shows an ox_lib notification in the top right corner of the player's screen.
+function Util.notify(src, title, message)
+    message = tostring(message):gsub('%^%d', '')
+    local duration = math.min(20000, math.max(5000, #message * 60))
+    -- ox_lib renders markdown, and messages can hold player names: escape it, but keep line breaks
+    message = message:gsub('[\\`*_~<>%[%]!#|&]', '\\%0'):gsub('\n', '  \n')
+    TriggerClientEvent('ox_lib:notify', src, {
+        title = title,
+        description = message,
+        type = 'inform',
+        position = 'top-right',
+        duration = duration,
+    })
+end
+
+local MAX_NOTIFY_LINES = 20
+
+-- For command output. The console gets every line at once; a player gets them together in one notification
+-- when send() is called. Returns reply, send.
+function Util.replier(src, title)
+    if src == 0 then
+        return print, function() end
+    end
+    local lines = {}
+    local function reply(message)
+        lines[#lines + 1] = tostring(message)
+    end
+    local function send()
+        if #lines == 0 then
+            return
+        end
+        local text = table.concat(lines, '\n', 1, math.min(#lines, MAX_NOTIFY_LINES))
+        if #lines > MAX_NOTIFY_LINES then
+            text = ('%s\n...and %d more. Use the server console to see everything'):format(text, #lines - MAX_NOTIFY_LINES)
+        end
+        lines = {}
+        Util.notify(src, title, text)
+    end
+    return reply, send
+end
+
 Shepherd.Util = Util

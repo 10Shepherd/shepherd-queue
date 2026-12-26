@@ -225,14 +225,7 @@ function Shepherd.QueueParts.commands(Q)
         return math.max(0, expires - os.time()) / 3600
     end
 
-    local function onQueueCommand(src, args)
-        local function reply(message)
-            if src == 0 then
-                print(message)
-            else
-                TriggerClientEvent('chat:addMessage', src, { args = { 'Queue', message } })
-            end
-        end
+    local function onQueueCommand(src, args, reply)
         local staff = src == 0 and 'console' or Util.safeName(GetPlayerName(src) or src)
         local name = settings.command.name
         local action = tostring(args[1] or 'list'):lower()
@@ -375,8 +368,63 @@ function Shepherd.QueueParts.commands(Q)
         reply(('       %s pass remove <player> | passes'):format(name))
     end
 
+    local MENU_ACTIONS = { list = true, front = true, kick = true, pass = true, lock = true, unlock = true }
+
+    local function openMenu(src)
+        local now = GetGameTimer()
+        local entries = {}
+        for position, entry in ipairs(queue:list()) do
+            entries[position] = {
+                id = entry.source,
+                name = Util.safeName(entry.name),
+                priority = entry.base,
+                waited = (now - (entry.since or now)) // 1000,
+                held = entry.goneAt ~= nil,
+            }
+        end
+        TriggerClientEvent('shepherd-queue:openMenu', src, {
+            entries = entries,
+            loading = Q.connectingCount(),
+            locked = Q.lock ~= nil,
+            lockPriority = settings.lock.defaultMaxPriority,
+            maxHours = settings.passes.maxHours,
+        })
+    end
+
     if settings.command.enabled then
-        RegisterCommand(settings.command.name, onQueueCommand, true)
+        RegisterCommand(settings.command.name, function(src, args)
+            if src ~= 0 and tostring(args[1] or 'list'):lower() == 'list' then
+                return openMenu(src)
+            end
+            local reply, send = Util.replier(src, 'Queue')
+            onQueueCommand(src, args, reply)
+            send()
+        end, true)
+
+        -- Any client can send this, so it needs the same permission as the command
+        RegisterNetEvent('shepherd-queue:menuAction')
+        AddEventHandler('shepherd-queue:menuAction', function(args)
+            local src = tonumber(source)
+            if not src or src <= 0 or not IsPlayerAceAllowed(src, 'command.' .. settings.command.name) then
+                return
+            end
+            if type(args) ~= 'table' or #args > 5 or not MENU_ACTIONS[args[1]] then
+                return
+            end
+            local clean = {}
+            for i = 1, #args do
+                if type(args[i]) ~= 'string' or #args[i] > 1000 then
+                    return
+                end
+                clean[i] = args[i]
+            end
+            if clean[1] ~= 'list' then
+                local reply, send = Util.replier(src, 'Queue')
+                onQueueCommand(src, clean, reply)
+                send()
+            end
+            openMenu(src) -- with the queue as it is now
+        end)
     end
 
     -- Exports ----------------------------------------------------------------------------
@@ -434,7 +482,7 @@ function Shepherd.QueueParts.commands(Q)
                 if src == 0 then
                     print(message)
                 else
-                    TriggerClientEvent('chat:addMessage', src, { args = { t('CHAT_AUTHOR'), message } })
+                    Util.notify(src, t('CHAT_AUTHOR'), message)
                 end
             end
             if not (settings.playtime.enabled and Q.dbReady) then
