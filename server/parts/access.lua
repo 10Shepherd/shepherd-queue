@@ -51,10 +51,11 @@ function Shepherd.QueueParts.access(Q)
 
     -- Blocked roles ---------------------------------------------------------------------
 
+    -- Returns the message for the player and the role from the config, or nil.
     function Q.blockedMessage(roles)
         for _, rule in ipairs(settings.blocked.roles) do
             if hasAny(roles, resolve({ rule.role })) then
-                return rule.message ~= '' and rule.message or t('MSG_BLOCKED')
+                return rule.message ~= '' and rule.message or t('MSG_BLOCKED'), rule.role
             end
         end
         return nil
@@ -124,13 +125,14 @@ function Shepherd.QueueParts.access(Q)
         end
         Q.roles[license] = Q.roleSet(change.roles)
         if settings.blocked.kickOnline and Q.inGame[license] == id then
-            local message = Q.blockedMessage(Q.roles[license])
+            local message, role = Q.blockedMessage(Q.roles[license])
             if message then
                 logger.info(
                     ('%s was given a blocked Discord role; removing them'):format(
                         Util.safeName(GetPlayerName(id) or license)
                     )
                 )
+                Q.logBlocked(id, role) -- first, while their identifiers can still be read
                 DropPlayer(id, Q.prefixed(message))
             end
         end

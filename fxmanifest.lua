@@ -3,7 +3,7 @@ game 'gta5'
 
 name 'shepherd-queue'
 description 'Discord-role priority connection queue for FiveM servers'
-version '1.4.0'
+version '1.5.0'
 author '10Shepherd'
 repository 'https://github.com/10Shepherd/shepherd-queue'
 

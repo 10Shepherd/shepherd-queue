@@ -413,6 +413,14 @@ FiveM    `fivem:1234567`
 - Players who give up while still connecting aren't logged; the queue webhook covers those.
 - Make the channel staff-only, as for the stats board.
 
+## Staff action log
+
+With the `shepherd_queue_admin_webhook` convar set, these staff actions are posted to that channel, from the command and from the menu: `front`, `kick`, `lock`, `unlock`, `pass` and `pass remove`. Posts name the staff member and the player, with the kick reason, priority, hours, note or lock message. Nobody is pinged, and only the first characters of a license are shown. `AdminBoard.Enabled` isn't needed.
+
+Players removed from the game because they were given a [blocked role](#blocked-roles) are posted there too, with the role.
+
+Passes given through the exports aren't posted. A `kick` is also posted to the queue webhook when that is on, without the staff member or the reason.
+
 ## Discord outage alert
 
 shepherd-discord keeps track of whether Discord answers (`GetDiscordStatus`). When it has failed for `DiscordAlert.AfterSeconds` (2 minutes by default), the queue:

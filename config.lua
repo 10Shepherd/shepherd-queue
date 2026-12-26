@@ -135,6 +135,7 @@ Config = {
 
     -- Same layout, a separate webhook for a staff-only channel. Webhook in server.cfg:
     -- set shepherd_queue_admin_webhook "URL"
+    -- The same webhook gets the staff actions (queue front, kick, lock, unlock, pass) and blocked-role removals, also with Enabled = false.
     -- Shows today's peak players, unique players, average and longest wait, busiest queue hour,
     -- crashes, kicks and rejections. At midnight (server time) the day is posted as its own message.
     AdminBoard = {

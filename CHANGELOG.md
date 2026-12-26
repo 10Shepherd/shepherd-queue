@@ -6,6 +6,7 @@ All notable changes to shepherd-queue. Versions follow [Semantic Versioning](htt
 
 ### Added
 - `/queue list` opens an ox_lib menu in game: move players to the front, kick them, give priority passes, and lock or unlock the queue. The resource now has a client script, so it is no longer `server_only`.
+- Staff action log: `front`, `kick`, `lock`, `unlock`, `pass` and `pass remove` are posted to `shepherd_queue_admin_webhook` when it is set, and so are players removed in game for a blocked role.
 
 ### Changed
 - In-game messages are ox_lib notifications in the top right corner instead of chat messages. Command output with several lines comes as one notification. Players need ox_lib running to see them.

@@ -124,7 +124,7 @@ function Shepherd.QueueParts.commands(Q)
             add('warn', 'hardcap is still running and will bypass the queue; remove `ensure hardcap` from server.cfg')
         end
 
-        local adminHook = settings.adminBoard.enabled or settings.discordAlert.enabled
+        local adminHook = settings.adminBoard.enabled or settings.discordAlert.enabled or settings.command.enabled
         for _, hook in ipairs({
             { settings.webhook.enabled, 'queue webhook', 'shepherd_queue_webhook' },
             { settings.statusBoard.enabled, 'status board', 'shepherd_queue_status_webhook' },
@@ -134,7 +134,7 @@ function Shepherd.QueueParts.commands(Q)
             if hook[1] then
                 local url = GetConvar(hook[3], '')
                 if url == '' and hook[3] == 'shepherd_queue_admin_webhook' and not settings.adminBoard.enabled then
-                    add('ok', 'Discord outage alerts go to the console only (no shepherd_queue_admin_webhook)')
+                    add('ok', 'Discord outage alerts and staff actions go to the console only (no shepherd_queue_admin_webhook)')
                 elseif not Webhook.isValidUrl(url) then
                     add('fail', ('%s: `set %s "..."` is missing or not a Discord webhook URL'):format(hook[2], hook[3]))
                 else
@@ -225,6 +225,74 @@ function Shepherd.QueueParts.commands(Q)
         return math.max(0, expires - os.time()) / 3600
     end
 
+    -- Staff actions also go to the staff channel. It is the outage alerts' webhook, so only the convar turns it on.
+    local staffHook
+    do
+        local url = GetConvar('shepherd_queue_admin_webhook', '')
+        if Webhook.isValidUrl(url) then
+            staffHook = Webhook.new({
+                url = url,
+                username = settings.adminBoard.username,
+                logger = logger,
+                runtime = { send = PerformHttpRequest, json = json, sleep = Wait, createThread = CreateThread },
+            })
+        end
+    end
+
+    local function playerField(name, discordId)
+        return Util.escapeMarkdown(name) .. (discordId and (' <@%s>'):format(discordId) or '')
+    end
+
+    local function onlineField(src)
+        return playerField(
+            ('%s (#%d)'):format(Util.safeName(GetPlayerName(src) or '?'), src),
+            Util.findIdentifier(GetPlayerIdentifiers(src), 'discord')
+        )
+    end
+
+    -- What passTarget returned. A license identifies a player everywhere, so only its start is posted.
+    local function passField(key, label)
+        if label == 'license:' .. key then
+            return ('`license:%s…`'):format(key:sub(1, 6))
+        elseif label == '<@' .. key .. '>' then
+            return label
+        end
+        return playerField(label, key:match('^%d+$') and #key >= 17 and #key <= 20 and key or nil)
+    end
+
+    -- src: the staff member, 0 for the console, or nil when the queue did it by itself.
+    -- event: a locale key STAFFLOG_<event>. fields: { <locale key STAFFLOG_*>, value } pairs, already escaped.
+    local function logStaff(src, event, fields)
+        if not staffHook then
+            return
+        end
+        local list = {}
+        if src then
+            local staff = src == 0 and 'Console' or onlineField(src)
+            list[1] = { name = t('STAFFLOG_STAFF'), value = staff, inline = true }
+        end
+        for _, field in ipairs(fields) do
+            if field[2] and field[2] ~= '' then
+                list[#list + 1] = { name = t('STAFFLOG_' .. field[1]), value = field[2], inline = true }
+            end
+        end
+        staffHook:postEmbed({
+            title = t('STAFFLOG_' .. event),
+            color = 3447003,
+            fields = list,
+            timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ'),
+        })
+    end
+
+    -- A player in game who was given a blocked role. role: as written in the config, a role ID or a name.
+    function Q.logBlocked(src, role)
+        role = tostring(role)
+        logStaff(nil, 'BLOCKED', {
+            { 'PLAYER', onlineField(src) },
+            { 'ROLE', role:match('^%d+$') and ('<@&%s>'):format(role) or Util.escapeMarkdown(role) },
+        })
+    end
+
     local function onQueueCommand(src, args, reply)
         local staff = src == 0 and 'console' or Util.safeName(GetPlayerName(src) or src)
         local name = settings.command.name
@@ -262,6 +330,11 @@ function Shepherd.QueueParts.commands(Q)
             maxPriority = maxPriority or settings.lock.defaultMaxPriority
             local removed = Q.setLock(maxPriority, message, staff)
             logger.info(('%s locked the queue to priority %s or better'):format(staff, tostring(maxPriority)))
+            logStaff(src, 'LOCK', {
+                { 'PRIORITY', tostring(maxPriority) },
+                { 'MESSAGE', Util.escapeMarkdown(message, 200) },
+                { 'REMOVED', removed > 0 and tostring(removed) },
+            })
             reply(
                 ('queue locked: only priority %s or better may join%s. `%s unlock` opens it again.'):format(
                     tostring(maxPriority),
@@ -276,6 +349,7 @@ function Shepherd.QueueParts.commands(Q)
         if action == 'unlock' then
             if Q.clearLock() then
                 logger.info(('%s unlocked the queue'):format(staff))
+                logStaff(src, 'UNLOCK', {})
                 reply('queue unlocked')
                 Q.publishStatus()
             else
@@ -289,6 +363,7 @@ function Shepherd.QueueParts.commands(Q)
                 local key, label = passTarget(args[3])
                 if key and Q.passes:remove(key) then
                     logger.info(('%s removed the priority pass of %s'):format(staff, label))
+                    logStaff(src, 'PASS_REMOVED', { { 'PLAYER', passField(key, label) } })
                     reply(('pass removed for %s'):format(label))
                 else
                     reply('no pass found; use a Discord ID, license:xxx or a server ID')
@@ -311,6 +386,12 @@ function Shepherd.QueueParts.commands(Q)
             logger.info(
                 ('%s gave %s priority %s for %s hours'):format(staff, label, tostring(priority), tostring(hours))
             )
+            logStaff(src, 'PASS', {
+                { 'PLAYER', passField(key, label) },
+                { 'PRIORITY', tostring(priority) },
+                { 'HOURS', tostring(hours) },
+                { 'NOTE', Util.escapeMarkdown(note) },
+            })
             reply(('%s has priority %s for %s hours'):format(label, tostring(priority), tostring(hours)))
             return
         end
@@ -346,6 +427,7 @@ function Shepherd.QueueParts.commands(Q)
             if action == 'front' then
                 queue:moveToFront(entry.key)
                 logger.info(('%s moved %s to the front of the queue'):format(staff, entry.name))
+                logStaff(src, 'FRONT', { { 'PLAYER', playerField(entry.name, entry.discordId) } })
                 reply(('%s is now at the front of the queue'):format(entry.name))
             else
                 local reason = Util.truncate(table.concat(args, ' ', 3), 200)
@@ -353,6 +435,10 @@ function Shepherd.QueueParts.commands(Q)
                 Q.settle(entry.key, 'kicked', reason ~= '' and reason or nil)
                 Q.stats.kicks = Q.stats.kicks + 1
                 logger.info(('%s removed %s from the queue'):format(staff, entry.name))
+                logStaff(src, 'KICK', {
+                    { 'PLAYER', playerField(entry.name, entry.discordId) },
+                    { 'REASON', Util.escapeMarkdown(reason, 200) },
+                })
                 Q.notify('removed', 'KICKED', entry.name)
                 Q.left(entry, 'kicked')
                 reply(('%s was removed from the queue'):format(entry.name))
