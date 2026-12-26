@@ -585,4 +585,6 @@ Behaviour changes (bug fixes):
 
 ## Credits and license
 
-`shepherd-queue` is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQueue) by [JaredScar](https://github.com/JaredScar), MIT, © 2020 Jared. The original was used as a behavioural reference; this code is a rewrite. The project is not affiliated with or endorsed by the original author. It is released under the MIT License, and `LICENSE` includes the upstream copyright notices.
+`shepherd-queue` is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQueue) by [JaredScar](https://github.com/JaredScar), MIT, © 2020 Jared. The original was used as a behavioural reference; this code is a rewrite. The project is not affiliated with or endorsed by the original author. It is released under the MIT License with the Commons Clause, and [LICENSE](LICENSE) includes the upstream copyright notices.
+
+Running this on a server that takes donations is allowed. Selling the script itself, or a modified version of it, is not.
