@@ -21,34 +21,36 @@ Config = {
         Enabled = false,
         ApplyLink = '', -- your application form, e.g. 'https://example.com/apply'
         DiscordLink = '',
-        TimeoutSeconds = 60, -- the card closes by itself after this
+        TimeoutSeconds = 60,
     },
 
     -- Players with one of these Discord roles can't join (suspensions, bans).
     -- role: ID, alias or exact role name. message: '' uses MSG_BLOCKED.
     BlockedRoles = {
-        KickOnline = true, -- also remove players in game when they get the role (needs AcePerms.AutoRefresh or RoleWatch in shepherd-discord)
+        KickOnline = true, -- also remove players in game (needs AcePerms.AutoRefresh or RoleWatch in shepherd-discord)
         Roles = {
             -- { role = 'Suspended', message = 'You are suspended. Appeal in #appeals on our Discord.' },
         },
     },
 
-    -- While fewer than MinOnline players of a department are in game, its members get Priority.
+    -- Members get priority while fewer than minOnline of the department are in game.
+    -- duty: job resource whose IsOnDuty(src) export is asked, or 'resource:ExportName'. Without it, everyone with the
+    -- role counts. See "Department balancing" in README.md.
     Departments = {
         Enabled = false,
         ShowOnStatusBoard = true, -- "Police 4 · EMS 2" on the status board
         List = {
-            -- { name = 'Police', roles = { 'Police' }, minOnline = 4, priority = 50 },
+            -- { name = 'Police', roles = { 'Police' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 },
             -- { name = 'EMS', roles = { 'EMS', 'Fire' }, minOnline = 2, priority = 50 },
         },
     },
 
-    -- queue pass <player> <priority> <hours> [note]: timed priority, kept across restarts.
+    -- queue pass <player> <priority> <hours> [note]
     PriorityPasses = {
         MaxHours = 720,
     },
 
-    -- queue lock [max priority] [message]: only players with that priority or better may join. Kept across restarts.
+    -- queue lock [max priority] [message]
     QueueLock = {
         DefaultMaxPriority = 100,
     },
@@ -97,6 +99,13 @@ Config = {
         WindowSeconds = 60,
     },
 
+    -- The reconnect limit also counts per computer, and staff are told when two accounts share one.
+    HardwareTokens = {
+        Enabled = true,
+        MinMatches = 2, -- matching tokens needed to count as the same computer
+        RememberDays = 90,
+    },
+
     -- Each minute waited lowers a player's priority number by PointsPerMinute (MaxBonus 0 = no cap).
     TimePriority = {
         Enabled = false,
@@ -106,14 +115,15 @@ Config = {
 
     -- Read-only queue lookups for your own Discord bot. Key goes in server.cfg:
     -- set shepherd_queue_api_key "a long random string"
+    -- Sent over plain HTTP: list your bot's or proxy's IP in AllowedIps.
     HttpApi = {
         Enabled = false,
-        MaxBadKeys = 5, -- wrong keys from one address before it is refused
+        AllowedIps = {}, -- empty = any address
+        MaxBadKeys = 5,
         LockoutSeconds = 600,
     },
 
-    -- Console warning, and a post to shepherd_queue_admin_webhook if set, when Discord can't be reached
-    -- (bot token reset, Discord outage). A second post follows when it works again.
+    -- Warns the console and shepherd_queue_admin_webhook when Discord can't be reached.
     DiscordAlert = {
         Enabled = true,
         AfterSeconds = 120,
@@ -122,9 +132,15 @@ Config = {
     -- Show txAdmin's scheduled restarts to waiting players and on the status board.
     TxAdmin = {
         RestartWarning = true,
+        -- Locks the queue before a scheduled restart and opens it again afterwards.
+        AutoLock = {
+            Enabled = false,
+            MinutesBefore = 5, -- 1 to 30
+            MaxPriority = 100, -- players with this priority or better can still join
+        },
     },
 
-    -- One Discord message edited every IntervalSeconds with players, queue and wait. Webhook in server.cfg:
+    -- One Discord message, edited in place. Webhook in server.cfg:
     -- set shepherd_queue_status_webhook "URL"
     StatusBoard = {
         Enabled = false,
@@ -133,21 +149,19 @@ Config = {
         Username = 'Server status',
     },
 
-    -- Same layout, a separate webhook for a staff-only channel. Webhook in server.cfg:
+    -- Staff-only stats. Webhook in server.cfg, also used for staff actions and alerts:
     -- set shepherd_queue_admin_webhook "URL"
-    -- The same webhook gets the staff actions (queue front, kick, lock, unlock, pass) and blocked-role removals, also with Enabled = false.
-    -- Shows today's peak players, unique players, average and longest wait, busiest queue hour,
-    -- crashes, kicks and rejections. At midnight (server time) the day is posted as its own message.
     AdminBoard = {
         Enabled = false,
         IntervalSeconds = 300, -- minimum 60
         DailySummary = true,
-        SaveStats = true, -- keep today's numbers across restarts (needs oxmysql)
+        HistoryDays = 7, -- 0 to 14 (0 = off)
+        SaveStats = true, -- needs oxmysql
         ServerName = '', -- '' = sv_hostname
         Username = 'Server stats',
     },
 
-    -- Needs oxmysql. Regulars get their bonus subtracted from their rank priority (lower = sooner).
+    -- Needs oxmysql. The bonus is subtracted from the rank priority.
     PlaytimePriority = {
         Enabled = false,
         Tiers = {
@@ -161,8 +175,8 @@ Config = {
     RestartPriority = {
         Enabled = false,
         Priority = 20, -- only if better than their own rank
-        WindowSeconds = 600, -- how long after the restart it lasts
-        MaxDowntimeSeconds = 900, -- longer downtime = not a restart, no priority
+        WindowSeconds = 600,
+        MaxDowntimeSeconds = 900, -- longer downtime = no priority
     },
 
     -- Cleared by a server restart.
@@ -173,15 +187,14 @@ Config = {
         Reasons = { 'crash', 'stopped working', 'timed out' }, -- case-insensitive
     },
 
-    -- Staff-only log of joins and leaves with Discord, license, Steam and FiveM IDs (never IPs). Webhook in server.cfg:
+    -- Staff-only join and leave log, never with IPs. Webhook in server.cfg:
     -- set shepherd_queue_joinlog_webhook "URL"
     JoinLog = {
         Enabled = false,
         Username = 'Join log',
     },
 
-    -- /playtime shows a player their hours (needs PlaytimePriority's database). Staff with
-    -- add_ace group.admin shepherd.playtime.others allow   can use /playtime <server id>.
+    -- Needs PlaytimePriority's database. Looking up others: add_ace group.admin shepherd.playtime.others allow
     PlaytimeCommand = {
         Enabled = true,
         Name = 'playtime',
@@ -200,7 +213,7 @@ Config = {
             '🐑🌿🐑🌿🐑🌿',
             '🌿🐑🌿🐑🌿🐑',
         },
-        -- Override any text from locales/<Locale>.lua here, e.g.
+        -- Overrides for locales/<Locale>.lua, e.g.
         -- MSG_CONNECTED = 'Welcome! Loading you in...',
         Messages = {},
     },

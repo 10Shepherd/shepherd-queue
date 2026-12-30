@@ -1,8 +1,6 @@
 Shepherd = Shepherd or {}
 
--- One Discord message, posted once through a webhook and then edited in place.
--- opts.render(state) returns the embed; opts.kind keeps different boards apart.
--- The message ID is kept in resource KVP so restarts keep editing the same message.
+-- The message ID is kept in KVP, so restarts keep editing the same message.
 local StatusBoard = {}
 StatusBoard.__index = StatusBoard
 
@@ -33,7 +31,6 @@ function StatusBoard:payload(state)
     }
 end
 
--- A separate, one-off message (used for the daily summary).
 function StatusBoard:post(embed)
     local body =
         self.rt.json.encode({ username = self.username, allowed_mentions = { parse = {} }, embeds = { embed } })

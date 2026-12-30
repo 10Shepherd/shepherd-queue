@@ -1,7 +1,6 @@
 Shepherd = Shepherd or {}
 
--- Temporary priority passes, kept in resource KVP so they survive restarts.
--- Keyed by Discord ID, or by Rockstar license for players without Discord.
+-- Keyed by Discord ID, or license for players without Discord.
 local Passes = {}
 Passes.__index = Passes
 
@@ -62,7 +61,6 @@ function Passes:remove(id)
     return true
 end
 
--- The pass for the first id that has one, or nil.
 function Passes:find(...)
     self:prune()
     for i = 1, select('#', ...) do
@@ -74,7 +72,6 @@ function Passes:find(...)
     return nil
 end
 
--- Sorted by expiry: { { id, priority, expires, by, note } }
 function Passes:list()
     self:prune()
     local out = {}

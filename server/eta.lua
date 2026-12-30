@@ -1,6 +1,5 @@
 Shepherd = Shepherd or {}
 
--- Estimates queue wait from the spacing of recent admissions.
 local Eta = {}
 Eta.__index = Eta
 

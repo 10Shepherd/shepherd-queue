@@ -5,11 +5,8 @@ local Webhook = Shepherd.Webhook
 
 local RED, GREEN = 15548997, 5763719
 
--- Staff alert when Discord can't be reached, and txAdmin's restart announcements.
 function Shepherd.QueueParts.integrations(Q)
     local settings, logger, t = Q.settings, Q.logger, Q.t
-
-    -- Discord outage alert -------------------------------------------------------
 
     local alertUrl = GetConvar('shepherd_queue_admin_webhook', '')
 
@@ -81,8 +78,7 @@ function Shepherd.QueueParts.integrations(Q)
         end)
     end
 
-    -- txAdmin ----------------------------------------------------------------------
-    -- Local server events, see txAdmin's docs/events.md. Clients can't send them.
+    -- Local txAdmin events. Clients can't send them.
 
     AddEventHandler('txAdmin:events:scheduledRestart', function(eventData)
         local seconds = type(eventData) == 'table' and tonumber(eventData.secondsRemaining)
@@ -90,6 +86,7 @@ function Shepherd.QueueParts.integrations(Q)
             return
         end
         Q.restartAt = GetGameTimer() + seconds * 1000
+        Q.updateAutoLock(GetGameTimer())
         logger.info(('txAdmin restart in %d minutes'):format(math.ceil(seconds / 60)))
         CreateThread(function()
             if settings.txAdmin.restartWarning then
@@ -97,7 +94,7 @@ function Shepherd.QueueParts.integrations(Q)
                 Q.publishStatus()
             end
             if seconds <= 60 then
-                Q.saveAll() -- in case the process is killed before onResourceStop runs
+                Q.saveAll() -- the process may be killed before onResourceStop
             end
         end)
     end)
@@ -105,6 +102,7 @@ function Shepherd.QueueParts.integrations(Q)
     AddEventHandler('txAdmin:events:scheduledRestartSkipped', function()
         if Q.restartAt then
             Q.restartAt = nil
+            Q.updateAutoLock(GetGameTimer())
             logger.info('txAdmin restart skipped')
             CreateThread(Q.publishStatus)
         end

@@ -31,7 +31,6 @@ function Version.releasesUrl(repository)
     return ('https://api.github.com/repos/%s/%s/releases/latest'):format(owner, repo)
 end
 
--- Asks GitHub for the latest release once and logs if it is newer than the running version.
 function Version.check(opts)
     local url = Version.releasesUrl(opts.repository)
     if not url then

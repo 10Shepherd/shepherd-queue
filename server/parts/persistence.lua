@@ -3,7 +3,6 @@ Shepherd.QueueParts = Shepherd.QueueParts or {}
 
 local Util, Stats = Shepherd.Util, Shepherd.Stats
 
--- oxmysql features: playtime, the restart snapshot and saved stats.
 function Shepherd.QueueParts.persistence(Q)
     local settings, logger, db = Q.settings, Q.logger, Q.db
 
@@ -14,7 +13,7 @@ function Shepherd.QueueParts.persistence(Q)
         return Q.playtime[license] or 0
     end
 
-    -- Moves whole minutes played since the last save out of the session; returns the minutes moved.
+    -- Returns the minutes moved out of the session.
     local function takeMinutes(license, now)
         local session = Q.sessions[license]
         if not session then
@@ -28,7 +27,6 @@ function Shepherd.QueueParts.persistence(Q)
         return math.max(0, minutes)
     end
 
-    -- Saves every online player's new minutes in one query.
     function Q.flushPlaytime(licenses, now)
         if not Q.dbReady or not settings.playtime.enabled then
             return
@@ -79,8 +77,8 @@ function Shepherd.QueueParts.persistence(Q)
         end
     end
 
-    -- Everything worth keeping, for shutdown (resource stop or txAdmin's shutdown warning).
     function Q.saveAll()
+        Q.waits:save()
         if Q.dbReady then
             Q.flushAllPlaytime(GetGameTimer())
             Q.saveSnapshot()

@@ -2,11 +2,9 @@ Shepherd = Shepherd or {}
 
 local Util = Shepherd.Util
 
--- Read-only HTTP endpoints for your own Discord bot or website:
---   GET http://<server>:30120/<resource>/status
---   GET http://<server>:30120/<resource>/position/<discordId>
--- Every request needs the header  Authorization: Bearer <shepherd_queue_api_key>
--- An address that sends opts.maxBadKeys wrong keys within opts.lockoutMs is refused for opts.lockoutMs.
+-- GET /<resource>/status
+-- GET /<resource>/position/<discordId>
+-- Header: Authorization: Bearer <shepherd_queue_api_key>
 local HttpApi = {}
 
 local function header(headers, name)
@@ -29,10 +27,11 @@ local function sameSecret(a, b)
     return diff == 0
 end
 
--- '1.2.3.4:5678' -> '1.2.3.4', '[::1]:5678' -> '::1'
+-- '1.2.3.4:5678' -> '1.2.3.4', '[::1]:5678' -> '::1', '[::ffff:1.2.3.4]:5678' -> '1.2.3.4'
 function HttpApi.addressOf(request)
-    local address = tostring(request.address or '')
-    return address:match('^%[(.*)%]:%d+$') or address:match('^([^:]+):%d+$') or address
+    local address = tostring(request.address or ''):lower()
+    address = address:match('^%[(.*)%]:%d+$') or address:match('^([^:]+):%d+$') or address
+    return address:match('^::ffff:(%d+%.%d+%.%d+%.%d+)$') or address
 end
 
 function HttpApi.handler(opts)
@@ -41,6 +40,12 @@ function HttpApi.handler(opts)
     local lockoutMs = opts.lockoutMs or 600000
     local failures = {} -- address -> { times = { clock... }, lockedUntil }
     local lastSweep = 0
+    local allowed -- nil: any address
+    for _, address in ipairs(opts.allowedIps or {}) do
+        allowed = allowed or {}
+        allowed[address] = true
+    end
+    local lastRefusal
 
     local function sweep(now)
         if now - lastSweep < 60000 then
@@ -89,6 +94,13 @@ function HttpApi.handler(opts)
         local now = opts.clock()
         sweep(now)
         local address = HttpApi.addressOf(request)
+        if allowed and not allowed[address] then
+            if opts.logger and (not lastRefusal or now - lastRefusal >= 60000) then
+                lastRefusal = now
+                opts.logger.warn(('HTTP API: refused %s, which is not in AllowedIps'):format(Util.safeName(address)))
+            end
+            return reply(403, { error = 'forbidden' })
+        end
         local record = failures[address]
         if record and record.lockedUntil and record.lockedUntil > now then
             return reply(429, { error = 'too_many_attempts' })

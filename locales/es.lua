@@ -125,4 +125,11 @@ Shepherd.Locales.es = {
     STAFFLOG_MESSAGE = 'Mensaje',
     STAFFLOG_NOTE = 'Nota',
     STAFFLOG_REMOVED = 'Jugadores quitados',
+    MSG_RESTART_LOCK = 'El servidor se reinicia en {MINUTES} min y no admite jugadores nuevos hasta entonces. Vuelve después del reinicio.',
+    ADMIN_HISTORY = 'Esperas de días anteriores',
+    ADMIN_HISTORY_LINE = '{DAY}: media {AVERAGE}, máxima {MAX} ({COUNT} admitidos)',
+    STAFFLOG_ALT = 'Posible cuenta secundaria: mismo ordenador',
+    STAFFLOG_ALT_ACCOUNTS = 'Otras cuentas',
+    STAFFLOG_AUTO_LOCK = 'Cola cerrada automáticamente antes del reinicio',
+    STAFFLOG_AUTO_UNLOCK = 'Reinicio cancelado, cola abierta',
 }

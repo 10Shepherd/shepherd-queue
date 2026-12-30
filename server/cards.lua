@@ -2,7 +2,6 @@ Shepherd = Shepherd or {}
 
 local Util = Shepherd.Util
 
--- Adaptive card shown to players who are not whitelisted, with links to apply.
 local Cards = {}
 
 Cards.CLOSE_ID = 'shepherd_queue_close'

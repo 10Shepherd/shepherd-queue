@@ -19,11 +19,8 @@ local REASON_KEYS = {
     locked = 'REASON_LOCKED',
 }
 
--- The hostname prefix, the public status board and the staff stats board.
 function Shepherd.QueueParts.boards(Q)
     local settings, logger, t = Q.settings, Q.logger, Q.t
-
-    -- Hostname ---------------------------------------------------------------
 
     local appliedHostname = Q.baseHostname
 
@@ -53,8 +50,6 @@ function Shepherd.QueueParts.boards(Q)
             end
         end)
     end
-
-    -- Rendering --------------------------------------------------------------
 
     local function serverName(configured)
         if configured ~= '' then
@@ -135,7 +130,16 @@ function Shepherd.QueueParts.boards(Q)
             return t('ADMIN_PEAK_AT', { COUNT = count, TIME = ('<t:%d:t>'):format(unixTime) })
         end
         local name = serverName(settings.adminBoard.serverName)
-        return {
+        local history = {}
+        for _, past in ipairs(Q.waits:before(s.day, settings.adminBoard.historyDays)) do
+            history[#history + 1] = t('ADMIN_HISTORY_LINE', {
+                DAY = past.day,
+                AVERAGE = duration(past.average),
+                MAX = duration(past.max),
+                COUNT = past.admitted,
+            })
+        end
+        local embed = {
             title = summary and t('ADMIN_SUMMARY_TITLE', { SERVER = name, DAY = s.day })
                 or t('ADMIN_TITLE', { SERVER = name }),
             description = summary and nil or t('ADMIN_DAY', { DAY = s.day, TIME = ('<t:%d:R>'):format(day.unixTime) }),
@@ -169,9 +173,15 @@ function Shepherd.QueueParts.boards(Q)
                 },
             },
         }
+        if #history > 0 then
+            embed.fields[#embed.fields + 1] = {
+                name = t('ADMIN_HISTORY'),
+                value = Util.truncate(table.concat(history, '\n'), 1024),
+                inline = false,
+            }
+        end
+        return embed
     end
-
-    -- Boards -----------------------------------------------------------------
 
     local function newBoard(boardSettings, convar, kind, render)
         if not boardSettings.enabled then
@@ -251,7 +261,6 @@ function Shepherd.QueueParts.boards(Q)
         end)
     end
 
-    -- At midnight (server time) post the finished day as its own message and start a new day.
     function Q.rollStatsDay()
         if Q.stats.day == Q.today() then
             return
@@ -270,6 +279,7 @@ function Shepherd.QueueParts.boards(Q)
             while true do
                 Q.rollStatsDay()
                 adminBoard:publish({ stats = Q.stats, unixTime = os.time() })
+                Q.waits:save()
                 if GetGameTimer() >= nextSave then
                     nextSave = GetGameTimer() + 5 * 60 * 1000
                     Q.saveStats()

@@ -2,7 +2,19 @@
 
 All notable changes to shepherd-queue. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.6.0
+
+### Added
+- `Departments.List[].duty`: count only players who are on duty in a job resource such as shepherd-policejob, instead of everyone with the Discord role.
+- `HardwareTokens`: the reconnect limit also counts per computer, and staff are told when two Rockstar accounts use the same one.
+- `HttpApi.AllowedIps`: answer only your bot's or proxy's address.
+- `TxAdmin.AutoLock`: lock the queue before a scheduled restart and hold waiting players in their place.
+- `AdminBoard.HistoryDays`: average and longest wait of earlier days on the staff board.
+
+### Changed
+- Webhook posts that pile up go out together, up to 10 per message, and are sent again after a rate limit or a Discord outage. The backlog holds 200 posts instead of 50, so a rush of joins no longer pushes entries out of the join log.
+
+## 1.5.0
 
 ### Added
 - `/queue list` opens an ox_lib menu in game: move players to the front, kick them, give priority passes, and lock or unlock the queue. The resource now has a client script, so it is no longer `server_only`.
@@ -10,6 +22,7 @@ All notable changes to shepherd-queue. Versions follow [Semantic Versioning](htt
 
 ### Changed
 - In-game messages are ox_lib notifications in the top right corner instead of chat messages. Command output with several lines comes as one notification. Players need ox_lib running to see them.
+- The license includes the Commons Clause.
 
 ## 1.4.0
 

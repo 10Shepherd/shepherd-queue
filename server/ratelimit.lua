@@ -1,6 +1,6 @@
 Shepherd = Shepherd or {}
 
--- Sliding-window limit on connection attempts per key. Rejected attempts don't count.
+-- Rejected attempts don't count.
 local RateLimit = {}
 RateLimit.__index = RateLimit
 
@@ -14,7 +14,7 @@ local function prune(list, cutoff)
     end
 end
 
--- Returns nil if allowed, otherwise the milliseconds until the next attempt is allowed.
+-- Returns nil if allowed, otherwise the milliseconds to wait.
 function RateLimit:hit(key, now)
     local list = self.hits[key] or {}
     prune(list, now - self.windowMs)
@@ -25,6 +25,15 @@ function RateLimit:hit(key, now)
     list[#list + 1] = now
     self.hits[key] = list
     return nil
+end
+
+function RateLimit:peek(key, now)
+    local list = self.hits[key]
+    if not list then
+        return nil
+    end
+    prune(list, now - self.windowMs)
+    return #list >= self.maxHits and list[1] + self.windowMs - now or nil
 end
 
 function RateLimit:sweep(now)

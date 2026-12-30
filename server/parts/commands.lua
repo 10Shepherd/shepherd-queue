@@ -4,7 +4,7 @@ Shepherd.QueueParts = Shepherd.QueueParts or {}
 local Util, Priority, Webhook, Eta, HttpApi, Locale =
     Shepherd.Util, Shepherd.Priority, Shepherd.Webhook, Shepherd.Eta, Shepherd.HttpApi, Shepherd.Locale
 
--- Settings read once at start; changing them needs a resource restart.
+-- Read once at start; changing them needs a resource restart.
 local RESTART_ONLY = {
     'webhook.enabled',
     'command',
@@ -33,12 +33,9 @@ local function settingAt(root, path)
     return value
 end
 
--- Staff command, config reload, health check, exports and the HTTP API.
 function Shepherd.QueueParts.commands(Q)
     local settings, logger, t = Q.settings, Q.logger, Q.t
     local queue = Q.queue
-
-    -- Config reload ----------------------------------------------------------------
 
     local function reloadConfig()
         local text = LoadResourceFile(Q.RESOURCE, 'config.lua')
@@ -70,7 +67,9 @@ function Shepherd.QueueParts.commands(Q)
         end
         Util.replaceInto(settings, fresh)
         logger.debugEnabled = settings.debug
-        Q.attempts.maxHits, Q.attempts.windowMs = settings.rateLimit.maxAttempts, settings.rateLimit.windowMs
+        for _, limit in ipairs({ Q.attempts, Q.tokenAttempts }) do
+            limit.maxHits, limit.windowMs = settings.rateLimit.maxAttempts, settings.rateLimit.windowMs
+        end
         Q.locale = Locale.new(settings.locale, settings.messages)
 
         local lines = { 'config.lua reloaded' }
@@ -87,8 +86,6 @@ function Shepherd.QueueParts.commands(Q)
     end
 
     exports('ReloadConfig', reloadConfig)
-
-    -- Health check (called by `shepherd check` in shepherd-discord) ------------------
 
     local function httpStatus(url)
         local pending = promise.new()
@@ -162,6 +159,9 @@ function Shepherd.QueueParts.commands(Q)
         if settings.httpApi.enabled and #GetConvar('shepherd_queue_api_key', '') < 16 then
             add('fail', 'HttpApi is on but shepherd_queue_api_key is missing or shorter than 16 characters')
         end
+        if settings.httpApi.enabled and #settings.httpApi.allowedIps == 0 then
+            add('warn', "HttpApi answers any address and its key travels unencrypted; set AllowedIps to your bot's or HTTPS proxy's IP")
+        end
         if
             settings.command.enabled and not IsPrincipalAceAllowed('group.admin', 'command.' .. settings.command.name)
         then
@@ -182,8 +182,6 @@ function Shepherd.QueueParts.commands(Q)
         return lines
     end)
 
-    -- Staff command --------------------------------------------------------------------
-
     local function findQueued(arg)
         local list = queue:list()
         local position = tostring(arg or ''):match('^#(%d+)$')
@@ -199,8 +197,7 @@ function Shepherd.QueueParts.commands(Q)
         return nil
     end
 
-    -- A Discord ID (17-20 digits), license:xxx, or the server ID of a connected player.
-    -- Returns the pass key (Discord ID, or license without one) and a label.
+    -- player: Discord ID, license:xxx or server ID. Returns the pass key and a label.
     local function passTarget(arg)
         arg = tostring(arg or '')
         if arg:match('^%d+$') and #arg >= 17 and #arg <= 20 then
@@ -225,7 +222,6 @@ function Shepherd.QueueParts.commands(Q)
         return math.max(0, expires - os.time()) / 3600
     end
 
-    -- Staff actions also go to the staff channel. It is the outage alerts' webhook, so only the convar turns it on.
     local staffHook
     do
         local url = GetConvar('shepherd_queue_admin_webhook', '')
@@ -250,7 +246,7 @@ function Shepherd.QueueParts.commands(Q)
         )
     end
 
-    -- What passTarget returned. A license identifies a player everywhere, so only its start is posted.
+    -- A license identifies a player, so only its start is posted.
     local function passField(key, label)
         if label == 'license:' .. key then
             return ('`license:%s…`'):format(key:sub(1, 6))
@@ -260,8 +256,8 @@ function Shepherd.QueueParts.commands(Q)
         return playerField(label, key:match('^%d+$') and #key >= 17 and #key <= 20 and key or nil)
     end
 
-    -- src: the staff member, 0 for the console, or nil when the queue did it by itself.
-    -- event: a locale key STAFFLOG_<event>. fields: { <locale key STAFFLOG_*>, value } pairs, already escaped.
+    -- src: staff member, 0 for the console, nil for the queue itself.
+    -- fields: { <locale key STAFFLOG_*>, value } pairs, already escaped.
     local function logStaff(src, event, fields)
         if not staffHook then
             return
@@ -284,12 +280,32 @@ function Shepherd.QueueParts.commands(Q)
         })
     end
 
-    -- A player in game who was given a blocked role. role: as written in the config, a role ID or a name.
     function Q.logBlocked(src, role)
         role = tostring(role)
         logStaff(nil, 'BLOCKED', {
             { 'PLAYER', onlineField(src) },
             { 'ROLE', role:match('^%d+$') and ('<@&%s>'):format(role) or Util.escapeMarkdown(role) },
+        })
+    end
+
+    function Q.logAlt(src, accounts)
+        local lines = {}
+        for i = 1, math.min(#accounts, 5) do
+            local account = accounts[i]
+            lines[i] = playerField(account.name, account.discordId) .. ' ' .. passField(account.license, 'license:' .. account.license)
+        end
+        if #accounts > 5 then
+            lines[6] = ('+%d'):format(#accounts - 5)
+        end
+        logStaff(nil, 'ALT', {
+            { 'PLAYER', onlineField(src) },
+            { 'ALT_ACCOUNTS', table.concat(lines, '\n') },
+        })
+    end
+
+    function Q.logAutoLock(locked)
+        logStaff(nil, locked and 'AUTO_LOCK' or 'AUTO_UNLOCK', {
+            { 'PRIORITY', locked and tostring(Q.lock.maxPriority) },
         })
     end
 
@@ -487,7 +503,7 @@ function Shepherd.QueueParts.commands(Q)
             send()
         end, true)
 
-        -- Any client can send this, so it needs the same permission as the command
+        -- Any client can send this, so check the command permission
         RegisterNetEvent('shepherd-queue:menuAction')
         AddEventHandler('shepherd-queue:menuAction', function(args)
             local src = tonumber(source)
@@ -509,11 +525,9 @@ function Shepherd.QueueParts.commands(Q)
                 onQueueCommand(src, clean, reply)
                 send()
             end
-            openMenu(src) -- with the queue as it is now
+            openMenu(src)
         end)
     end
-
-    -- Exports ----------------------------------------------------------------------------
 
     exports('GetQueueList', function()
         local now = GetGameTimer()
@@ -561,7 +575,6 @@ function Shepherd.QueueParts.commands(Q)
 
     exports('GetPlaytimeMinutes', playtimeOf)
 
-    -- /playtime for players; staff with `shepherd.playtime.others` (and the console) can look up others.
     if settings.playtimeCommand.enabled then
         RegisterCommand(settings.playtimeCommand.name, function(src, args)
             local function reply(message)
@@ -624,8 +637,6 @@ function Shepherd.QueueParts.commands(Q)
         return Q.lock ~= nil, Q.lock and Q.lock.maxPriority or nil
     end)
 
-    -- HTTP API ---------------------------------------------------------------------------
-
     local key = GetConvar('shepherd_queue_api_key', '')
     if not settings.httpApi.enabled then
         return
@@ -639,6 +650,7 @@ function Shepherd.QueueParts.commands(Q)
         json = json,
         clock = GetGameTimer,
         logger = logger,
+        allowedIps = settings.httpApi.allowedIps,
         maxBadKeys = settings.httpApi.maxBadKeys,
         lockoutMs = settings.httpApi.lockoutMs,
         status = function()

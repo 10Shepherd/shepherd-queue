@@ -1,5 +1,4 @@
--- The staff menu behind `/queue list`. It only shows what the server sent and asks for actions:
--- the server checks permission and every value again.
+-- Display only: the server checks every action again.
 
 local LIST = 'shepherd-queue:list'
 local PLAYER = 'shepherd-queue:player'
@@ -8,7 +7,7 @@ local function act(...)
     TriggerServerEvent('shepherd-queue:menuAction', { ... })
 end
 
--- ox_lib renders titles and descriptions as markdown, and player names can hold anything
+-- ox_lib renders markdown, and player names can hold anything
 local function escape(text)
     return (tostring(text):gsub('[\\`*_~<>%[%]!#|&]', '\\%0'))
 end

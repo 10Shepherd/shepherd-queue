@@ -125,4 +125,11 @@ Shepherd.Locales.de = {
     STAFFLOG_MESSAGE = 'Nachricht',
     STAFFLOG_NOTE = 'Notiz',
     STAFFLOG_REMOVED = 'Entfernte Spieler',
+    MSG_RESTART_LOCK = 'Der Server startet in {MINUTES} Min. neu und nimmt bis dahin keine neuen Spieler auf. Bitte komm nach dem Neustart wieder.',
+    ADMIN_HISTORY = 'Wartezeiten der letzten Tage',
+    ADMIN_HISTORY_LINE = '{DAY}: Durchschnitt {AVERAGE}, längste {MAX} ({COUNT} eingelassen)',
+    STAFFLOG_ALT = 'Möglicher Zweitaccount: gleicher Computer',
+    STAFFLOG_ALT_ACCOUNTS = 'Andere Accounts',
+    STAFFLOG_AUTO_LOCK = 'Warteschlange vor dem Neustart automatisch gesperrt',
+    STAFFLOG_AUTO_UNLOCK = 'Neustart entfällt, Warteschlange geöffnet',
 }

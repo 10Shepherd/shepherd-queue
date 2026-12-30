@@ -8,54 +8,45 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 
 ## Features
 
-- **Priority by Discord role.** The lowest priority number a player qualifies for wins. Players with no matching role get `DefaultPriority`. Each rank can have its own waiting message.
-- **Deterministic order.** The queue is sorted by priority, then by arrival. Admission is strictly in queue order, done by a single scheduler.
-- **No duplicates.** There is one entry per Rockstar license. A reconnect takes over the existing entry and keeps its place. The older attempt is told it was superseded.
-- **Server-authoritative admission.**
-  - The slot is counted as "loading" until the server sees `playerJoining`, the player leaves, or `ConnectingTimeoutSeconds` passes.
-  - A player who loses connection while waiting keeps their place for 3 minutes (`QueueGrace`), so a game crash or a Wi-Fi drop doesn't cost them their spot. They are skipped while they are away. Players who cancel are removed when the grace period ends.
-  - A stale `playerDropped` from an older session cannot remove a newer connection.
-- **Load-in throttle.** `MaxConnecting` limits how many admitted players may be loading in at once.
-- **Requirements**: Discord and/or Steam identifiers can be required, and an optional **whitelist** requires one of the ranked roles. The whitelist fails closed: if Discord can't be reached, whitelisted servers reject the player and ask them to retry.
-- **`OnlyActiveWhenFull`** lets players straight in while the server has room.
-- **Reserved slots.** The last few slots can be kept for staff, so they can join a full server. A normal player waiting for a slot doesn't hold up a staff member behind them.
-- **Server booster priority** (optional). Players who boost your Discord server get a better priority.
-- **Wait estimate.** The waiting message can show `{QUEUE_ETA}`, worked out from how fast players have recently been let in.
-- **Staff command.** `/queue list`, `front`, `kick`, `lock`, `unlock`, `pass`, `passes` and `reload`, restricted by ACE.
-- **Blocked roles** (optional). Players with a Discord role such as "Suspended" can't join, with your own message. Players already in game who get the role are removed. Suspensions are handed out in Discord and apply at once.
-- **Whitelist card with an Apply button** (optional). Players who aren't whitelisted see a card with buttons to your application form and Discord, instead of a plain message.
-- **Department balancing** (optional). While fewer than a set number of Police, EMS or other department members are in game, members of that department get priority, so a city full of civilians still gets its emergency services in.
-- **Temporary priority passes.** `queue pass <player> <priority> <hours>` gives timed priority to content creators, event winners or as compensation, without a Discord role. Passes survive restarts.
-- **Queue lock.** `queue lock [max priority] [message]` lets only staff (or a chosen priority) join, for events and maintenance. It survives restarts until `queue unlock`.
-- **Staff join log** (optional). A staff-only channel gets every join and leave with the player's Discord account, Rockstar license, Steam and FiveM IDs and session length, for ban-evasion and alt checks. IP addresses are never posted.
-- **`/playtime`.** Players see their own hours; staff can look up others.
-- **Integration.** Other resources can veto a connection (for bans or custom whitelists), and are told when players are queued, admitted or leave.
-- **Reconnect rate limit.** A player who reconnects more than 5 times a minute is asked to wait, so reconnect spam can't flood Discord lookups.
-- **Time-based priority** (optional). Every minute waited improves a player's place a little, so low ranks aren't stuck forever on a busy server.
-- **HTTP API for your Discord bot** (optional). Read-only, key-protected endpoints (an address that sends 5 wrong keys is refused for 10 minutes) that tell your own bot a player's queue position and wait, for example for a `/queue` slash command.
-- **Status board** (optional). One Discord message, edited every minute, showing whether the server is online, players, queue size, players loading in, the estimated wait, uptime and, with department balancing, how many of each department are online.
-- **Translations.** Every message comes in English, German, French and Spanish, and you can add your own language.
-- **Update notice** (optional, on by default). At start it asks GitHub once whether a newer release exists and logs a line if so.
-- **Minimum Discord account age** (optional). Rejects Discord accounts younger than N days, which stops throwaway accounts made to dodge bans. The creation date is encoded in every Discord ID, so this needs no lookup.
-- **Playtime priority** (optional, needs oxmysql). Regulars get a small boost: for example 10 hours played is worth 25 points, 200 hours 100 points.
-- **Restart priority** (optional, needs oxmysql). After a restart, players who were online when the server went down get priority for 10 minutes, so they get their slots back before newcomers fill them.
-- **Staff stats board** (optional). A second Discord message for a staff-only channel with today's peak players, unique players, average and longest wait, busiest queue hour, crashes, kicks and rejections. At midnight it posts a summary of the day.
-- **Config reload.** `queue reload` (or `shepherd reload`) applies `config.lua` changes without a restart.
-- **Health check.** `shepherd check` in shepherd-discord also checks the queue's webhooks, database and settings.
-- **Discord outage alert.** If Discord can't be reached for 2 minutes (Discord is down, or the bot token was reset), the console warns and staff get a message in the staff channel. Another message follows when it works again, with how many players were turned away meanwhile.
-- **txAdmin restart warnings.** When txAdmin announces a scheduled restart, waiting players see "Server restarts in 5 min." and the status board shows the restart time. On txAdmin's shutdown warning the queue saves playtime, stats and the restart snapshot straight away.
-- **Crash priority.** A player whose game crashes gets boosted priority for 10 minutes, once. Crashes, "stopped working" errors and timeouts count; quitting, kicks and server restarts don't.
-- **Optional extras.**
-  - The queue length can be shown in the server name.
-  - Queue events can be posted to a Discord webhook, rate-limited and with mentions disabled.
-  - The resource can stop and restart the stock `hardcap` resource.
-- **Clean shutdown.** When the resource stops, waiting players are told to reconnect, the hostname is restored and `hardcap` is restarted.
-- **Server-side logic.** The only client script draws the staff menu; the server checks every action.
+**Queue**
+
+- Priority by Discord role, then arrival. One entry per Rockstar license, and a reconnect keeps its place.
+- `MaxConnecting` limits how many players load in at once, and `OnlyActiveWhenFull` skips the queue while there is room.
+- Players who lose connection keep their place for 3 minutes (`QueueGrace`).
+- Reserved slots for staff, and a wait estimate in the queue message.
+
+**Priority**
+
+- [Crash priority](#crash-priority), on by default.
+- Optional: server boosters, playtime, time waited, [short-handed departments](#department-balancing) and players who were online before a restart.
+- [Temporary priority passes](#priority-passes-and-the-queue-lock) without a Discord role.
+
+**Access**
+
+- Required Discord or Steam identifiers, a minimum Discord account age, and a role whitelist with an optional [Apply card](#whitelist-card).
+- [Blocked roles](#blocked-roles), which also remove players already in game.
+- [Queue lock](#priority-passes-and-the-queue-lock) for events and maintenance, by hand or before a [txAdmin restart](#txadmin-restarts).
+- Reconnect rate limit per account and [per computer](#hardware-tokens).
+
+**Staff and monitoring**
+
+- `/queue` command with an in-game menu, and `/playtime`.
+- Discord channels for a public [status board](#status-board), [staff stats](#staff-stats-board), [joins and leaves](#staff-join-log), [staff actions](#staff-action-log) and queue events.
+- [Discord outage alerts](#discord-outage-alert) and txAdmin restart warnings.
+- Health check through `shepherd check`, and config reload without a restart.
+
+**For other resources**
+
+- Exports, events and a connection veto. See [Public interface](#public-interface).
+- A read-only [HTTP API](#http-api-for-a-discord-bot) for your Discord bot.
+
+Text comes in English, German, French and Spanish.
 
 ## Requirements and supported versions
 
 - **FXServer**: a current FiveM server artifact, with Lua 5.4 and `fx_version 'cerulean'`. The resource uses deferrals and the server events `playerConnecting`, `playerJoining`, `playerDropped` and `onResourceStop`. It has been tested on a live FXServer. See [Testing](#testing) to check your own setup.
 - **[shepherd-discord](https://github.com/10Shepherd/shepherd-discord)**: required, and declared as a `dependency` in the manifest. It provides role lookups. Configure it first.
+- **[ox_lib](https://github.com/overextended/ox_lib)**: shows the staff menu and in-game messages. Start it before the queue.
 - **[oxmysql](https://github.com/communityox/oxmysql)**: optional. Only `PlaytimePriority`, `RestartPriority`, `/playtime` and saving the staff stats across restarts use it. Without those, the resource needs no database.
 - **Steam requirement**: if `Requirements.Steam = true`, the server needs FXServer build **38004 or newer** and `set sv_enforceSteamAuth true` in `server.cfg`. Since FiveM's Steam authentication update (November 2026), `steam_webApiKey` is deprecated and no longer needed. Players may be asked to link their Steam account to their FiveM account the first time they connect. The queue warns at start, and `shepherd check` reports it, if either is missing.
 
@@ -83,12 +74,12 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
    ```cfg
    add_ace group.admin command.queue allow
    ```
-7. Optional, for the status board: create a webhook in the channel where the board should appear (Channel settings → Integrations → Webhooks), set `StatusBoard.Enabled = true`, and add the URL:
+7. Optional, for the status board: create a webhook in the channel where the board should appear (Channel settings > Integrations > Webhooks), set `StatusBoard.Enabled = true`, and add the URL:
 
    ```cfg
    set shepherd_queue_status_webhook "https://discord.com/api/webhooks/<id>/<token>"
    ```
-8. Optional, for the staff stats board: make a channel only staff can see (channel settings → Permissions: turn off **View Channel** for `@everyone` and turn it on for your admin roles). Create a webhook in that channel, set `AdminBoard.Enabled = true`, and add the URL:
+8. Optional, for the staff stats board: make a channel only staff can see (channel settings > Permissions: turn off **View Channel** for `@everyone` and turn it on for your admin roles). Create a webhook in that channel, set `AdminBoard.Enabled = true`, and add the URL:
 
    ```cfg
    set shepherd_queue_admin_webhook "https://discord.com/api/webhooks/<id>/<token>"
@@ -134,11 +125,11 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `WhitelistRequired` | `false` | Require at least one role from `Rankings`. |
 | `WhitelistCard.Enabled` / `.ApplyLink` / `.DiscordLink` / `.TimeoutSeconds` | `false`, `''`, `''`, `60` | Show players who aren't whitelisted a card with Apply and Discord buttons. Links must start with `http://` or `https://`. Only used with `WhitelistRequired`. |
 | `BlockedRoles.KickOnline` / `.Roles` | `true`, `{}` | `Roles = { { role = 'Suspended', message = '...' } }`. Players with any of these roles can't join; `message = ''` uses `MSG_BLOCKED`. With `KickOnline`, players in game who get the role are removed. |
-| `Departments.Enabled` / `.ShowOnStatusBoard` / `.List` | `false`, `true`, `{}` | `List = { { name = 'Police', roles = { 'Police' }, minOnline = 4, priority = 50 } }`. See [Department balancing](#department-balancing). |
+| `Departments.Enabled` / `.ShowOnStatusBoard` / `.List` | `false`, `true`, `{}` | `List = { { name = 'Police', roles = { 'Police' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 } }`. See [Department balancing](#department-balancing). |
 | `PriorityPasses.MaxHours` | `720` | Longest pass `queue pass` may give (30 days). |
 | `QueueLock.DefaultMaxPriority` | `100` | Priority allowed in when `queue lock` is given no number. |
 | `MinAccountAgeDays` | `0` | Reject Discord accounts younger than this many days, with `MSG_ACCOUNT_TOO_NEW`. `0` turns it off. Players without a Discord ID are handled by `Requirements.Discord`, not by this. |
-| `QueueGrace.Enabled` / `.Seconds` | `true`, `180` | How long a disconnected player keeps their place (10–900 seconds). |
+| `QueueGrace.Enabled` / `.Seconds` | `true`, `180` | How long a disconnected player keeps their place (10 to 900 seconds). |
 | `Hostname.Enabled` / `.Format` / `.IntervalSeconds` | `true`, `'[{QUEUE_SIZE} in queue] {HOSTNAME}'`, `30` | Server-name prefix while people are waiting. |
 | `ManageHardcap` | `true` | Stop `hardcap` on start and restart it on stop. |
 | `ReservedSlots.Count` / `.MaxPriority` | `0`, `100` | Keep the last `Count` slots for players whose priority is `MaxPriority` or better. `0` turns it off. |
@@ -146,12 +137,16 @@ This is a remake of [Bad-DiscordQueue](https://github.com/JaredScar/Bad-DiscordQ
 | `AdminCommand.Enabled` / `.Name` | `true`, `'queue'` | Staff command. It is restricted: grant `command.<Name>` with `add_ace`. |
 | `UpdateCheck` | `true` | At start, ask GitHub once for the latest release and log if it is newer. |
 | `ConnectRateLimit.Enabled` / `.MaxAttempts` / `.WindowSeconds` | `true`, `5`, `60` | Connection attempts allowed per Rockstar license per window. Extra attempts see `MSG_TOO_FAST`. |
+| `HardwareTokens.Enabled` / `.MinMatches` / `.RememberDays` | `true`, `2`, `90` | Count the reconnect limit per computer too, and tell staff about accounts that share one. See [Hardware tokens](#hardware-tokens). |
 | `TimePriority.Enabled` / `.PointsPerMinute` / `.MaxBonus` | `false`, `10`, `0` | Each full minute waited lowers the player's priority number by `PointsPerMinute`, up to `MaxBonus` (`0` = no cap). Staff moves (`queue front`) always stay first. |
 | `HttpApi.Enabled` / `.MaxBadKeys` / `.LockoutSeconds` | `false`, `5`, `600` | Turn on the bot endpoints. Needs the `shepherd_queue_api_key` convar. An address that sends `MaxBadKeys` wrong keys within `LockoutSeconds` is refused for `LockoutSeconds`. |
+| `HttpApi.AllowedIps` | `{}` | The only addresses the endpoints answer, one IP per entry, no ranges. Others get `403`. Empty allows any address. |
+| `TxAdmin.AutoLock` | off, `5`, `100` | `Enabled`, `MinutesBefore` (1 to 30), `MaxPriority`. Locks the queue before a scheduled restart. See [txAdmin restarts](#txadmin-restarts). |
+| `AdminBoard.HistoryDays` | `7` | Earlier days whose average and longest wait the staff board shows, 0 to 14. Kept in KVP, so it works without a database. |
 | `DiscordAlert.Enabled` / `.AfterSeconds` | `true`, `120` | Warn when Discord has been unreachable this long (see below). Posts to `shepherd_queue_admin_webhook` if it is set; otherwise the console only. |
 | `TxAdmin.RestartWarning` | `true` | Show txAdmin's scheduled restarts to waiting players and on the status board. |
 | `AdminBoard.Enabled` / `.IntervalSeconds` / `.DailySummary` / `.SaveStats` / `.ServerName` / `.Username` | `false`, `300`, `true`, `true`, `''`, `'Server stats'` | The staff stats board (see below). `IntervalSeconds` is at least 60. `SaveStats` keeps today's numbers across restarts when oxmysql runs. |
-| `PlaytimePriority.Enabled` / `.Tiers` | `false`, 10 h → 25, 50 h → 50, 200 h → 100 | The best tier a player reaches is subtracted from their rank priority. Needs oxmysql. |
+| `PlaytimePriority.Enabled` / `.Tiers` | `false`, 10 h: 25, 50 h: 50, 200 h: 100 | The best tier a player reaches is subtracted from their rank priority. Needs oxmysql. |
 | `RestartPriority.Enabled` / `.Priority` / `.WindowSeconds` / `.MaxDowntimeSeconds` | `false`, `20`, `600`, `900` | Priority for players who were online before a restart, used if it beats their own rank. It lasts `WindowSeconds` after start. If the server was down longer than `MaxDowntimeSeconds`, it counts as a fresh start and nobody gets it. Needs oxmysql. |
 | `CrashPriority.Enabled` / `.WindowSeconds` / `.Priority` / `.Reasons` | `true`, `600`, `10`, `{ 'crash', 'stopped working', 'timed out' }` | Boost for players who crashed (see below). |
 | `Webhook.Enabled` / `.Username` | `false`, `'Queue'` | Post events to the `shepherd_queue_webhook` convar URL. |
@@ -255,9 +250,8 @@ Estimated wait about 4 min    Uptime 3h 12m
 Departments online  Police 4 · EMS 2 · Mechanics 1
 ```
 
-- **Departments** appear only with `Departments.Enabled` and `ShowOnStatusBoard`. They count players in game, using the Discord roles read when each one connected and updated by role changes.
+- **Departments** appear only with `Departments.Enabled` and `ShowOnStatusBoard`. They count players in game with a department role, or the players on duty when the department has `duty` set.
 - **Queue lock.** While the queue is locked the board shows "🔒 Locked: staff only for now".
-
 - **One message, edited in place.** The message ID is stored with FiveM's resource KVP, so restarts keep editing the same message. If someone deletes it, a new one is posted on the next update.
 - **Restarts.** On a normal resource stop the board switches to "🟠 Restarting". With txAdmin, a scheduled restart shows as "🟠 Restart in 5 minutes" as soon as txAdmin announces it (see [txAdmin restarts](#txadmin-restarts)).
 - **Crashes and outages.** If the server crashes or loses its connection, nothing can update the board. The "Last updated" time is a Discord timestamp that keeps counting up ("5 minutes ago"), so anyone can see it's stale.
@@ -276,7 +270,7 @@ Today (2026-12-22) · updated 2 minutes ago
 
 Peak players 48 at 21:14    Unique players 131    Let in from queue 96
 Average wait 3m 40s         Longest wait 14m 2s   Longest queue 11 at 21:10
-Busiest queue hour 20:00–21:00 (38 queued)        Crashes 7    Queue kicks 1
+Busiest queue hour 20:00-21:00 (38 queued)        Crashes 7    Queue kicks 1
 Rejected  account too new 2, reconnect spam 1, whitelist 4
 ```
 
@@ -353,23 +347,26 @@ Config.Departments = {
     Enabled = true,
     ShowOnStatusBoard = true,
     List = {
-        { name = 'Police', roles = { 'Police', 'Sheriff' }, minOnline = 4, priority = 50 },
+        { name = 'Police', roles = { 'Police', 'Sheriff' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 },
         { name = 'EMS', roles = { 'EMS' }, minOnline = 2, priority = 50 },
         { name = 'Mechanics', roles = { 'Mechanic' }, minOnline = 0, priority = 0 }, -- board only
     },
 }
 ```
 
-- While fewer than `minOnline` members of a department are **in game**, a connecting member gets `priority`, if that beats their own rank. They see `MSG_DEPARTMENT` ("Police is short-handed, so you have priority").
+- `duty` names the job resource that knows who is on duty. Its server export `IsOnDuty(src)` is asked; write `'resource:ExportName'` for another export that takes a server ID and returns `true` or `false`. Everyone on duty there then counts, whatever their Discord roles, so an officer playing a civilian character doesn't. When several departments use the same export, a player also needs a role of the department to count for it. If that resource isn't running, nobody counts and the console says so once.
+- Without `duty`, everyone in game with the role counts, whichever character they play.
+- While fewer than `minOnline` members of a department count, a connecting member gets `priority`, if that beats their own rank. They see `MSG_DEPARTMENT` ("Police is short-handed, so you have priority").
 - `minOnline = 0` never boosts; use it to show a department on the status board only.
 - A player in several departments gets the best boost that applies.
-- Counts use the Discord roles read when each player connected, kept current by `shepherd-discord:rolesChanged`. After a resource restart, players already online are counted after a few seconds.
+- The boost itself goes by Discord role: someone still connecting has no character or duty yet.
+- Roles are the Discord roles read when each player connected, kept current by `shepherd-discord:rolesChanged`. After a resource restart, players already online are counted after a few seconds.
 
 ## Priority passes and the queue lock
 
 ```
-queue pass 111111111111111111 10 48 Streamer weekend   -> priority 10 for 48 hours
-queue pass 12 50 2 Compensation for the crash           -> by server ID
+queue pass 111111111111111111 10 48 Streamer weekend   # priority 10 for 48 hours
+queue pass 12 50 2 Compensation for the crash           # by server ID
 queue passes
 queue pass remove 111111111111111111
 queue lock 100 Event tonight, staff only from 20:00
@@ -421,6 +418,15 @@ Players removed from the game because they were given a [blocked role](#blocked-
 
 Passes given through the exports aren't posted. A `kick` is also posted to the queue webhook when that is on, without the staff member or the reason.
 
+## Hardware tokens
+
+FiveM gives the server a list of hardware tokens per player. Two accounts count as the same computer when at least `HardwareTokens.MinMatches` tokens match, because unrelated computers can share one.
+
+- **Reconnect limit.** `ConnectRateLimit` also counts per computer, so switching accounts doesn't get around it.
+- **Possible alt accounts.** The first time two Rockstar accounts use the same computer, it is logged in the console and posted to `shepherd_queue_admin_webhook`, with both names and Discord accounts.
+
+Nobody is turned away for sharing a computer: it can be a sibling. Spoofing tools can change the tokens, so no message doesn't prove there is no alt.
+
 ## Discord outage alert
 
 shepherd-discord keeps track of whether Discord answers (`GetDiscordStatus`). When it has failed for `DiscordAlert.AfterSeconds` (2 minutes by default), the queue:
@@ -442,6 +448,13 @@ With txAdmin, the queue listens to its server events (documented in txAdmin's `d
 
 Without txAdmin nothing changes. Turn the warning off with `TxAdmin.RestartWarning = false`; the saving still happens.
 
+With `TxAdmin.AutoLock.Enabled = true` the queue also locks itself `MinutesBefore` minutes before a scheduled restart:
+
+- New players are told how long until the restart, unless their priority is `MaxPriority` or better.
+- Waiting players keep their place but are not let in.
+- It opens by itself after the restart, when the restart is skipped, or when the restart is 5 minutes overdue.
+- A lock set by staff is never replaced, and `queue unlock` keeps the queue open for that restart.
+
 ## How admission works
 
 When a player connects, the queue checks, in this order:
@@ -460,7 +473,7 @@ Once per second the scheduler does five things:
 
 1. It marks queued players who have disconnected as away (their place is held for `QueueGrace.Seconds`), and removes those whose grace period has run out. With `QueueGrace` off, they are removed at once.
 2. It releases loading slots for players who left or timed out.
-3. It works out the free slots (`maxClients − joinedPlayers − loading`) and the load-in budget (`MaxConnecting − loading`).
+3. It works out the free slots (`maxClients - joinedPlayers - loading`) and the load-in budget (`MaxConnecting - loading`).
 4. With `TimePriority`, it first re-sorts the queue using each player's rank priority minus their waiting bonus.
 5. It admits players from the front of the queue until either runs out, skipping players who are away. With `ReservedSlots`, a player whose priority is worse than `MaxPriority` is only admitted while more than `Count` slots are free; they keep their place, and staff behind them can still use the reserved slots.
 
@@ -502,7 +515,9 @@ Any key you leave out falls back to English.
 - The client script only draws the staff menu. Its one server event, `shepherd-queue:menuAction`, needs the same `command.queue` permission as the command and is checked on the server. The original client-sent `DiscordQueue:Activated` event, which any client could fire, is replaced by the server's own `playerJoining` event.
 - The staff command is registered as restricted, so only principals you grant `command.queue` can use it.
 - The HTTP API is off by default. It only reads, needs the secret key on every request (compared in constant time), and reveals nothing but queue counts and the position for a Discord ID. It's served on the public game port, so use a long random key, and don't paste it into client-side code.
-- The reconnect rate limit is keyed by Rockstar license, so one player can't use it to lock out another.
+- The reconnect rate limit counts per Rockstar license and, with `HardwareTokens`, per computer, so one player can't use it to lock out another.
+- `HardwareTokens` stores FiveM's hardware tokens with the account's license, name and Discord ID in the server's own KVP, for `RememberDays` after the last visit. Mention it in your privacy notice if you have one. Tokens are never posted to Discord.
+- The HTTP API key travels over plain HTTP. Set `HttpApi.AllowedIps` to your bot's IP. For encryption, put an HTTPS proxy in front and list the proxy's IP instead (`127.0.0.1` on the same machine).
 - The status board webhook URL is a secret like the others. It is read only from the `shepherd_queue_status_webhook` convar, must be a `discord.com` webhook URL, and the board never mentions or pings anyone.
 - The update check (`UpdateCheck`) sends one anonymous `GET` to `api.github.com` at start. It sends no server or player data, and it can be turned off.
 - Identifiers come only from FiveM, matched by exact prefix: `license:` never matches `license2:`.
@@ -532,7 +547,7 @@ Run `shepherd check` first: it checks the queue's webhooks, the database, the St
 | No outage alerts in Discord | Set `shepherd_queue_admin_webhook`. Without it, alerts only go to the console. |
 | Your bot gets `429 too_many_attempts` | That address sent too many wrong keys. Fix the key and wait `HttpApi.LockoutSeconds`, or restart the resource. |
 | A player with a blocked role is still in game | They are removed when shepherd-discord next reads their roles: turn on `AcePerms.AutoRefresh` or `RoleWatch`, or run `refreshPerms <id>`. |
-| Departments always show 0 | The department roles don't resolve (check the names), or nobody with those roles joined since the resource started. |
+| Departments always show 0 | The department roles don't resolve (check the names), nobody with those roles joined since the resource started, or the department has `duty` set and nobody is on duty. |
 | `shepherd check` fails "join log" | `set shepherd_queue_joinlog_webhook "..."` is missing from `server.cfg`, or the webhook was deleted. |
 | No whitelist card | It needs `WhitelistRequired = true`, and a start-up warning names a bad link. |
 | `/playtime` says playtime isn't tracked | Turn on `PlaytimePriority` with oxmysql running. `Tiers = {}` tracks hours without a bonus. |
@@ -588,7 +603,7 @@ Behaviour changes (bug fixes):
 ## For developers
 
 - Type definitions for the exports are in `types/shepherd-queue.lua`. With the Lua language server (for example the sumneko Lua extension in VS Code) and this folder in your workspace, write `local queue = exports['shepherd-queue'] ---@type ShepherdQueue` to get autocomplete. FiveM doesn't load the file.
-- The code is split by job: `server/main.lua` holds the shared state, and `server/parts/` does the work (`admission`, `access` for roles, blocked roles, departments, passes and the lock, `boards`, `joinlog`, `persistence`, `integrations`, `commands`). Pure helpers such as `passes.lua`, `cards.lua`, `queue_core.lua` and `priority.lua` sit in `server/` and are covered by the test suite.
+- The code is split by job: `server/main.lua` holds the shared state, and `server/parts/` does the work (`admission`, `access` for roles, blocked roles, departments, passes and the lock, `hardware`, `boards`, `joinlog`, `persistence`, `integrations`, `commands`). Pure helpers such as `passes.lua`, `cards.lua`, `queue_core.lua` and `priority.lua` sit in `server/` and are covered by the test suite.
 - Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits and license

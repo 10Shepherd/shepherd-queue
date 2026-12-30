@@ -1,6 +1,5 @@
 Shepherd = Shepherd or {}
 
--- Daily counters for the staff board. Hours use the server's local time.
 local Stats = {}
 Stats.__index = Stats
 
@@ -65,7 +64,6 @@ function Stats:averageWait()
     return self.waitTotal // self.admitted
 end
 
--- Hour (0-23) with the most players joining the queue, or nil if nobody queued.
 function Stats:busiestHour()
     local best, count = nil, 0
     for i = 1, 24 do

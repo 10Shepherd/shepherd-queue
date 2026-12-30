@@ -58,7 +58,7 @@ function QueueCore:upsert(key, data)
         seq = self.seq,
         source = data.source,
         base = data.priority, -- the rank priority
-        priority = data.priority, -- what the queue sorts by (base minus any waiting bonus)
+        priority = data.priority, -- rank priority minus any waiting bonus
         message = data.message,
         name = data.name,
     }
@@ -67,7 +67,6 @@ function QueueCore:upsert(key, data)
     return entry, false, nil
 end
 
--- Staff override: put an entry ahead of everyone, including later reconnects.
 function QueueCore:moveToFront(key)
     local entry = self.entries[key]
     if not entry then
@@ -82,14 +81,14 @@ function QueueCore:moveToFront(key)
     return true
 end
 
--- Recompute sort priorities (e.g. a waiting bonus); pinned entries stay at the front.
+-- Pinned entries stay at the front.
 function QueueCore:reprioritize(effective)
     for _, entry in ipairs(self.order) do
         if not entry.pinned then
             entry.priority = effective(entry)
         end
     end
-    -- Runs every second and rarely changes the order, so only sort when it did.
+    -- Runs every second, so only sort when the order changed.
     for i = 2, #self.order do
         if before(self.order[i], self.order[i - 1]) then
             table.sort(self.order, before)
@@ -146,7 +145,6 @@ function QueueCore.admissionCount(state)
     return math.max(0, math.min(freeSlots, loadBudget))
 end
 
--- Slots a player needs free before joining: reserved slots are kept for priority <= maxPriority.
 function QueueCore.slotsNeeded(priority, reserved)
     if reserved and reserved.count > 0 and priority > reserved.maxPriority then
         return reserved.count + 1
@@ -154,8 +152,7 @@ function QueueCore.slotsNeeded(priority, reserved)
     return 1
 end
 
--- Entries to admit now, in queue order. A player who must leave reserved slots free
--- does not block a reserved-slot player behind them; disconnected players holding a place are skipped.
+-- A player held back by reserved slots doesn't block a reserved-slot player behind them.
 function QueueCore.pickAdmissions(state, entries, reserved)
     local free = state.maxClients - state.players - state.connecting
     local budget = state.maxConnecting - state.connecting

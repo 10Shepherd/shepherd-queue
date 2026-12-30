@@ -25,6 +25,34 @@ local function bool(value, default)
     return value == true
 end
 
+local function isIp(value)
+    if type(value) ~= 'string' then
+        return false
+    end
+    local parts = { value:match('^(%d+)%.(%d+)%.(%d+)%.(%d+)$') }
+    if #parts == 4 then
+        for _, part in ipairs(parts) do
+            if tonumber(part) > 255 then
+                return false
+            end
+        end
+        return true
+    end
+    return value:match('^[%x:]+$') ~= nil and select(2, value:gsub(':', '')) >= 2
+end
+
+-- Kept when invalid, so a typo never opens the API to everyone.
+local function normalizeIps(raw, errors)
+    local out = {}
+    for index, value in ipairs(type(raw) == 'table' and raw or { raw }) do
+        if not isIp(value) then
+            errors[#errors + 1] = ('HttpApi.AllowedIps[%d] must be one IP address, without port or range'):format(index)
+        end
+        out[#out + 1] = tostring(value):lower()
+    end
+    return out
+end
+
 local function roleRef(value)
     if type(value) == 'string' and value ~= '' then
         return value
@@ -39,7 +67,6 @@ local function str(value, default)
     return type(value) == 'string' and value or default
 end
 
--- { { role = ..., message = ... } }
 local function normalizeBlocked(raw, errors)
     local out = {}
     for index, entry in ipairs(type(raw) == 'table' and raw or {}) do
@@ -53,7 +80,16 @@ local function normalizeBlocked(raw, errors)
     return out
 end
 
--- { { name, roles = {...}, minOnline, priority } }
+-- Returns { resource, export }, or nil
+local function dutySource(value)
+    if type(value) ~= 'string' then
+        return nil
+    end
+    local resource, export = value:match('^([^:%s]+):([%a_][%w_]*)$')
+    resource = resource or value:match('^[^:%s]+$')
+    return resource and { resource = resource, export = export or 'IsOnDuty' } or nil
+end
+
 local function normalizeDepartments(raw, errors)
     local out = {}
     for index, entry in ipairs(type(raw) == 'table' and raw or {}) do
@@ -68,10 +104,13 @@ local function normalizeDepartments(raw, errors)
             local name = str(entry.name, '')
             if name == '' or #roles == 0 or not tonumber(entry.priority) then
                 errors[#errors + 1] = label .. ' needs a name, at least one role and a numeric priority'
+            elseif entry.duty ~= nil and not dutySource(entry.duty) then
+                errors[#errors + 1] = label .. ".duty must be 'resource' or 'resource:ExportName'"
             else
                 out[#out + 1] = {
                     name = name,
                     roles = roles,
+                    duty = dutySource(entry.duty),
                     minOnline = math.max(0, math.floor(tonumber(entry.minOnline) or 0)),
                     priority = tonumber(entry.priority),
                 }
@@ -157,6 +196,8 @@ function ConfigCheck.normalize(raw)
     local lock = type(raw.QueueLock) == 'table' and raw.QueueLock or {}
     local discordAlert = type(raw.DiscordAlert) == 'table' and raw.DiscordAlert or {}
     local txAdmin = type(raw.TxAdmin) == 'table' and raw.TxAdmin or {}
+    local autoLock = type(txAdmin.AutoLock) == 'table' and txAdmin.AutoLock or {}
+    local hardware = type(raw.HardwareTokens) == 'table' and raw.HardwareTokens or {}
     local grace = type(raw.QueueGrace) == 'table' and raw.QueueGrace or {}
     local playtime = type(raw.PlaytimePriority) == 'table' and raw.PlaytimePriority or {}
     local restart = type(raw.RestartPriority) == 'table' and raw.RestartPriority or {}
@@ -203,6 +244,11 @@ function ConfigCheck.normalize(raw)
             maxAttempts = math.floor(number(rate.MaxAttempts, 5, 1, 100)),
             windowMs = number(rate.WindowSeconds, 60, 5, 3600) * 1000,
         },
+        hardware = {
+            enabled = bool(hardware.Enabled, true),
+            minMatches = math.floor(number(hardware.MinMatches, 2, 1, 20)),
+            rememberDays = number(hardware.RememberDays, 90, 1, 3650),
+        },
         timePriority = {
             enabled = bool(timePriority.Enabled, false),
             pointsPerMinute = number(timePriority.PointsPerMinute, 10, 0),
@@ -210,6 +256,7 @@ function ConfigCheck.normalize(raw)
         },
         httpApi = {
             enabled = bool(httpApi.Enabled, false),
+            allowedIps = normalizeIps(httpApi.AllowedIps, errors),
             maxBadKeys = math.floor(number(httpApi.MaxBadKeys, 5, 1, 100)),
             lockoutMs = number(httpApi.LockoutSeconds, 600, 60, 86400) * 1000,
         },
@@ -219,6 +266,11 @@ function ConfigCheck.normalize(raw)
         },
         txAdmin = {
             restartWarning = bool(txAdmin.RestartWarning, true),
+            autoLock = {
+                enabled = bool(autoLock.Enabled, false),
+                beforeMs = number(autoLock.MinutesBefore, 5, 1, 30) * 60000,
+                maxPriority = number(autoLock.MaxPriority, 100),
+            },
         },
         blocked = {
             kickOnline = bool(blocked.KickOnline, true),
@@ -277,6 +329,7 @@ function ConfigCheck.normalize(raw)
             enabled = bool(adminBoard.Enabled, false),
             intervalSeconds = math.floor(number(adminBoard.IntervalSeconds, 300, 60, 3600)),
             dailySummary = bool(adminBoard.DailySummary, true),
+            historyDays = math.floor(number(adminBoard.HistoryDays, 7, 0, 14)),
             saveStats = bool(adminBoard.SaveStats, true),
             serverName = type(adminBoard.ServerName) == 'string' and adminBoard.ServerName or '',
             username = type(adminBoard.Username) == 'string' and adminBoard.Username or 'Server stats',
@@ -327,7 +380,6 @@ function ConfigCheck.normalize(raw)
             )
         end
     end
-    -- Highest tier first, so the first match is the best one.
     table.sort(settings.playtime.tiers, function(a, b)
         return a.minutes > b.minutes
     end)

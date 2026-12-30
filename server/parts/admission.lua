@@ -3,7 +3,6 @@ Shepherd.QueueParts = Shepherd.QueueParts or {}
 
 local Util, QueueCore, Priority, Cards = Shepherd.Util, Shepherd.QueueCore, Shepherd.Priority, Shepherd.Cards
 
--- Connecting players: checks, ranking, queue order and admissions.
 function Shepherd.QueueParts.admission(Q)
     local settings, logger, t, messages = Q.settings, Q.logger, Q.t, Q.messages
     local queue, waiters, connecting = Q.queue, Q.waiters, Q.connecting
@@ -15,7 +14,6 @@ function Shepherd.QueueParts.admission(Q)
             Q.outageRejected = Q.outageRejected + 1
         end
         if reason == 'whitelist' and settings.whitelistCard.enabled then
-            -- Show the card with the Apply link; the rejection follows when they close it or it times out.
             local finished = false
             local function finish()
                 if not finished then
@@ -39,14 +37,15 @@ function Shepherd.QueueParts.admission(Q)
         return 0
     end
 
-    -- Scheduler ----------------------------------------------------------------
-
     local function admit(entry, now)
         queue:remove(entry.key)
         connecting[entry.key] = { source = entry.source, since = now, name = entry.name }
         Q.eta:record(now)
         local waited = (now - (entry.since or now)) // 1000
         Q.stats:admittedAfter(waited)
+        if settings.adminBoard.enabled then
+            Q.waits:record(Q.today(), waited)
+        end
         logger.info(('%s may join now'):format(entry.name))
         Q.notify('success', 'ADMITTED', entry.name)
         TriggerEvent('shepherd-queue:playerAdmitted', entry.source, entry.name, waited)
@@ -60,7 +59,6 @@ function Shepherd.QueueParts.admission(Q)
         Q.left(entry, 'left')
     end
 
-    -- A queued player who disconnects keeps their place for the grace period.
     local function markGone(entry, now)
         Q.settle(entry.key, 'gone')
         if settings.grace.enabled then
@@ -105,8 +103,9 @@ function Shepherd.QueueParts.admission(Q)
         end
 
         Q.attempts:sweep(now)
+        Q.tokenAttempts:sweep(now)
+        Q.updateAutoLock(now)
 
-        -- Forget roles of players who are gone (not in game, waiting or loading).
         for license in pairs(Q.roles) do
             if not Q.inGame[license] and not queue:get(license) and not connecting[license] then
                 Q.roles[license] = nil
@@ -126,14 +125,18 @@ function Shepherd.QueueParts.admission(Q)
 
         local state = Q.serverState()
         Q.stats:sample(state.players, queue:size(), os.time())
-        for _, entry in ipairs(QueueCore.pickAdmissions(state, queue:list(), settings.reserved)) do
+        local candidates = {}
+        for _, entry in ipairs(queue:list()) do
+            if Q.mayAdmit(entry) then
+                candidates[#candidates + 1] = entry
+            end
+        end
+        for _, entry in ipairs(QueueCore.pickAdmissions(state, candidates, settings.reserved)) do
             admit(entry, now)
         end
     end
 
-    -- Ranking ------------------------------------------------------------------
-
-    -- Returns rank, or nil plus a message and a reason. Also returns the player's role set when it was read.
+    -- Returns rank, or nil plus a message and a reason. Also returns the role set when it was read.
     local function rankPlayer(src, hasDiscord)
         if not Q.needsRoles() then
             return { priority = settings.defaultPriority }
@@ -197,9 +200,8 @@ function Shepherd.QueueParts.admission(Q)
         return queue:size() == 0 and free >= QueueCore.slotsNeeded(priority, settings.reserved)
     end
 
-    -- Other resources can veto a connection:
+    -- Handlers must decide immediately (no Wait):
     -- AddEventHandler('shepherd-queue:checkPlayer', function(src, info, reject) ... end)
-    -- Handlers must decide immediately (no Wait).
     local function externalRejection(src, info)
         local rejection
         TriggerEvent('shepherd-queue:checkPlayer', src, info, function(message)
@@ -208,7 +210,6 @@ function Shepherd.QueueParts.admission(Q)
         return rejection
     end
 
-    -- Crash and restart priority: one-time boosts, used if better than the player's own rank.
     local function applyBoosts(rank, license, name)
         local now = GetGameTimer()
         if Q.crashed[license] and Q.crashed[license] > now and settings.crash.priority < rank.priority then
@@ -226,8 +227,6 @@ function Shepherd.QueueParts.admission(Q)
         return rank
     end
 
-    -- Events -------------------------------------------------------------------
-
     AddEventHandler('playerConnecting', function(playerName, _, deferrals)
         local src = tonumber(source)
         deferrals.defer()
@@ -239,8 +238,9 @@ function Shepherd.QueueParts.admission(Q)
         if not license then
             return reject(deferrals, 'license', messages.MSG_LICENSE_REQUIRED)
         end
+        local tokens = Q.tokensOf(src)
         if settings.rateLimit.enabled then
-            local waitMs = Q.attempts:hit(license, GetGameTimer())
+            local waitMs = Q.attempts:hit(license, GetGameTimer()) or Q.computerTooFast(tokens, GetGameTimer())
             if waitMs then
                 logger.debug(('%s is reconnecting too quickly'):format(license))
                 return reject(deferrals, 'too_fast', t('MSG_TOO_FAST', { SECONDS = math.ceil(waitMs / 1000) }))
@@ -250,6 +250,7 @@ function Shepherd.QueueParts.admission(Q)
             return reject(deferrals, 'steam', messages.MSG_STEAM_REQUIRED)
         end
         local discordId = Util.findIdentifier(identifiers, 'discord')
+        Q.checkAlts(src, license, Util.safeName(playerName or GetPlayerName(src) or license), discordId, tokens)
         if settings.requireDiscord and not discordId then
             return reject(deferrals, 'discord', messages.MSG_DISCORD_REQUIRED)
         end
@@ -291,7 +292,9 @@ function Shepherd.QueueParts.admission(Q)
         end
         rank = applyBoosts(rank, license, name)
 
-        if Q.lock and rank.priority > Q.lock.maxPriority then
+        -- Players who already had a place or a slot can come back during a restart lock.
+        local returning = Q.lock and Q.lock.auto and (queue:get(license) or connecting[license])
+        if Q.lock and rank.priority > Q.lock.maxPriority and not returning then
             return reject(deferrals, 'locked', Q.lockMessage())
         end
 
@@ -306,8 +309,7 @@ function Shepherd.QueueParts.admission(Q)
             return reject(deferrals, 'vetoed', veto)
         end
 
-        -- Kept for department counts once they are in game. Set here, after the last yield, so the cleanup in
-        -- processQueue can't drop it before the player is queued or loading.
+        -- Set after the last yield, so processQueue can't clean it up too early.
         if roles then
             Q.roles[license] = roles
         end

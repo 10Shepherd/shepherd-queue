@@ -125,4 +125,11 @@ Shepherd.Locales.fr = {
     STAFFLOG_MESSAGE = 'Message',
     STAFFLOG_NOTE = 'Note',
     STAFFLOG_REMOVED = 'Joueurs retirés',
+    MSG_RESTART_LOCK = 'Le serveur redémarre dans {MINUTES} min et n’accepte plus de nouveaux joueurs d’ici là. Reviens après le redémarrage.',
+    ADMIN_HISTORY = 'Attentes des jours précédents',
+    ADMIN_HISTORY_LINE = '{DAY} : moyenne {AVERAGE}, maximum {MAX} ({COUNT} admis)',
+    STAFFLOG_ALT = 'Double compte possible : même ordinateur',
+    STAFFLOG_ALT_ACCOUNTS = 'Autres comptes',
+    STAFFLOG_AUTO_LOCK = 'File d’attente verrouillée automatiquement avant le redémarrage',
+    STAFFLOG_AUTO_UNLOCK = 'Redémarrage annulé, file d’attente déverrouillée',
 }

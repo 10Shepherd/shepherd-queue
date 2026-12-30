@@ -5,7 +5,6 @@ local Util, Webhook = Shepherd.Util, Shepherd.Webhook
 
 local GREEN, GREY = 5763719, 9807270
 
--- Staff-only log of who joined and left, with their identifiers, for ban-evasion and alt checks.
 -- IP addresses are never posted.
 function Shepherd.QueueParts.joinlog(Q)
     local settings, logger, t = Q.settings, Q.logger, Q.t
@@ -69,7 +68,7 @@ function Shepherd.QueueParts.joinlog(Q)
         local src = tonumber(source)
         local since = joinedAt[src]
         if not since then
-            return -- left while still connecting
+            return
         end
         joinedAt[src] = nil
         local seconds = (GetGameTimer() - since) // 1000

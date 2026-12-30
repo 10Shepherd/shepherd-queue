@@ -125,4 +125,11 @@ Shepherd.Locales.en = {
     STAFFLOG_MESSAGE = 'Message',
     STAFFLOG_NOTE = 'Note',
     STAFFLOG_REMOVED = 'Players removed',
+    MSG_RESTART_LOCK = 'The server restarts in {MINUTES} min and takes no new players until then. Please come back after the restart.',
+    ADMIN_HISTORY = 'Waits on earlier days',
+    ADMIN_HISTORY_LINE = '{DAY}: average {AVERAGE}, longest {MAX} ({COUNT} let in)',
+    STAFFLOG_ALT = 'Possible alt account: same computer',
+    STAFFLOG_ALT_ACCOUNTS = 'Other accounts',
+    STAFFLOG_AUTO_LOCK = 'Queue locked automatically before the restart',
+    STAFFLOG_AUTO_UNLOCK = 'Restart is off, queue unlocked',
 }

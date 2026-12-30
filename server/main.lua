@@ -1,11 +1,4 @@
--- Shared setup. The work is done by the parts in server/parts/, which all receive this context (Q):
---   persistence.lua  oxmysql: playtime, restart snapshot, saved stats
---   access.lua       blocked roles, department balancing, priority passes, queue lock
---   joinlog.lua      staff-only join/leave log with identifiers
---   boards.lua       public status board and staff stats board
---   admission.lua    connecting, queue order, admissions
---   integrations.lua Discord outage alerts and txAdmin restart warnings
---   commands.lua     staff command, config reload, health check, exports, HTTP API
+-- Shared state (Q), passed to every part in server/parts/.
 
 local RESOURCE = GetCurrentResourceName()
 local VERSION = GetResourceMetadata(RESOURCE, 'version', 0) or '0.0.0'
@@ -37,7 +30,7 @@ local Q = {
     discord = exports['shepherd-discord'],
     queue = QueueCore.new(),
     waiters = {}, -- license -> { promise, source, deferrals, frame }
-    connecting = {}, -- admitted but not yet joined
+    connecting = {},
     inGame = {}, -- license -> server ID
     crashed = {}, -- license -> crash priority expiry
     restartGrace = {}, -- license -> restart priority expiry
@@ -46,8 +39,8 @@ local Q = {
     eta = Eta.new(),
     attempts = RateLimit.new(settings.rateLimit.maxAttempts, settings.rateLimit.windowMs),
     startedAt = GetGameTimer(),
-    restartAt = nil, -- game time of a txAdmin restart that has been announced
-    outageRejected = 0, -- players turned away because Discord was down, since the outage began
+    restartAt = nil, -- game time of an announced txAdmin restart
+    outageRejected = 0, -- players turned away during a Discord outage
     baseHostname = GetConvar('sv_hostname', ''),
     dbReady = false,
 }
@@ -75,6 +68,9 @@ function Q.today()
     return os.date('%Y-%m-%d')
 end
 Q.stats = Stats.new(Q.today())
+Q.waits = Shepherd.WaitHistory.new({
+    runtime = { kvpGet = GetResourceKvpString, kvpSet = SetResourceKvp, json = json },
+})
 
 if settings.updateCheck then
     Version.check({
@@ -109,10 +105,6 @@ function Q.needsDatabase()
         or (settings.adminBoard.enabled and settings.adminBoard.saveStats)
 end
 
----------------------------------------------------------------------------
--- Helpers shared by the parts
----------------------------------------------------------------------------
-
 local webhook
 do
     local url = GetConvar('shepherd_queue_webhook', '')
@@ -133,7 +125,7 @@ do
     end
 end
 
--- event: QUEUED, ADMITTED, LEFT or KICKED (locale keys WEBHOOK_<event>_TITLE and WEBHOOK_<event>)
+-- event: QUEUED, ADMITTED, LEFT or KICKED
 function Q.notify(kind, event, playerName)
     if webhook then
         webhook:post(kind, t('WEBHOOK_' .. event .. '_TITLE'), playerName, t('WEBHOOK_' .. event))
@@ -177,7 +169,6 @@ function Q.left(entry, why)
     TriggerEvent('shepherd-queue:playerLeft', entry.source, entry.name, why)
 end
 
--- Minutes until an announced txAdmin restart, or nil.
 function Q.restartMinutes(now)
     if Q.restartAt and Q.restartAt > now then
         return math.ceil((Q.restartAt - now) / 60000)
@@ -213,12 +204,9 @@ function Q.updateDisplays()
     end
 end
 
----------------------------------------------------------------------------
--- Parts, then start-up and shutdown
----------------------------------------------------------------------------
-
 Parts.persistence(Q)
 Parts.access(Q)
+Parts.hardware(Q)
 Parts.boards(Q)
 Parts.admission(Q)
 Parts.joinlog(Q)

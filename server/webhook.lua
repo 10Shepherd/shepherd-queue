@@ -5,8 +5,12 @@ local Util = Shepherd.Util
 local Webhook = {}
 Webhook.__index = Webhook
 
-local MAX_BACKLOG = 50
+local MAX_BACKLOG = 200
 local SEND_INTERVAL_MS = 2000
+local MAX_EMBEDS = 10 -- Discord's limit per message
+local MAX_MESSAGE = 5500 -- Discord allows 6000 over all embeds
+local MAX_TRIES = 3
+local ANSWER_TIMEOUT_MS = 15000
 
 local COLORS = { info = 3447003, success = 5763719, removed = 15548997 }
 
@@ -31,42 +35,25 @@ function Webhook.new(opts)
     return self
 end
 
-function Webhook:payload(kind, title, playerName, detail)
-    return self.rt.json.encode({
-        username = self.username,
-        allowed_mentions = { parse = {} },
-        embeds = {
-            {
-                title = title,
-                description = Util.template(
-                    self.playerLine,
-                    { NAME = Util.escapeMarkdown(playerName or 'unknown'), DETAIL = detail }
-                ),
-                color = COLORS[kind] or COLORS.info,
-            },
-        },
+function Webhook:post(kind, title, playerName, detail)
+    self:postEmbed({
+        title = title,
+        description = Util.template(
+            self.playerLine,
+            { NAME = Util.escapeMarkdown(playerName or 'unknown'), DETAIL = detail }
+        ),
+        color = COLORS[kind] or COLORS.info,
     })
 end
 
-function Webhook:post(kind, title, playerName, detail)
-    self:enqueue(self:payload(kind, title, playerName, detail))
-end
-
--- A ready-made embed. Mentions in it render but never ping.
 function Webhook:postEmbed(embed)
-    self:enqueue(
-        self.rt.json.encode({ username = self.username, allowed_mentions = { parse = {} }, embeds = { embed } })
-    )
-end
-
-function Webhook:enqueue(body)
     if not self.url then
         return
     end
     if #self.backlog >= MAX_BACKLOG then
         table.remove(self.backlog, 1)
     end
-    self.backlog[#self.backlog + 1] = body
+    self.backlog[#self.backlog + 1] = self.rt.json.encode(embed)
     if not self.running then
         self.running = true
         self.rt.createThread(function()
@@ -75,14 +62,50 @@ function Webhook:enqueue(body)
     end
 end
 
+-- Returns the HTTP status (0: none) and the seconds Discord asks to wait.
+function Webhook:send(embeds)
+    local status, wait
+    local body = ('{"username":%s,"allowed_mentions":{"parse":[]},"embeds":[%s]}'):format(
+        self.rt.json.encode(self.username),
+        table.concat(embeds, ',')
+    )
+    self.rt.send(self.url, function(code, _, headers)
+        for name, value in pairs(type(headers) == 'table' and headers or {}) do
+            if tostring(name):lower() == 'retry-after' then
+                wait = tonumber(value)
+            end
+        end
+        status = tonumber(code) or 0
+    end, 'POST', body, { ['Content-Type'] = 'application/json' })
+
+    local waited = 0
+    while not status and waited < ANSWER_TIMEOUT_MS do
+        self.rt.sleep(100)
+        waited = waited + 100
+    end
+    return status or 0, math.min(wait or 0, 60)
+end
+
 function Webhook:drain()
     while #self.backlog > 0 do
-        local body = table.remove(self.backlog, 1)
-        self.rt.send(self.url, function(status)
-            if status ~= 204 and status ~= 200 then
-                self.logger.debug(('webhook returned HTTP %s'):format(tostring(status)))
+        local embeds, size = {}, 0
+        while self.backlog[1] and #embeds < MAX_EMBEDS and (#embeds == 0 or size + #self.backlog[1] <= MAX_MESSAGE) do
+            size = size + #self.backlog[1]
+            embeds[#embeds + 1] = table.remove(self.backlog, 1)
+        end
+
+        for try = 1, MAX_TRIES do
+            local status, wait = self:send(embeds)
+            if status >= 200 and status < 300 then
+                break
             end
-        end, 'POST', body, { ['Content-Type'] = 'application/json' })
+            local retry = status == 429 or status == 0 or status >= 500
+            if not retry or try == MAX_TRIES then
+                self.logger.warn(('a log message could not be posted to Discord (HTTP %d)'):format(status))
+                break
+            end
+            self.rt.sleep(math.ceil(math.max(wait, 2 * try) * 1000))
+        end
         self.rt.sleep(SEND_INTERVAL_MS)
     end
     self.running = false

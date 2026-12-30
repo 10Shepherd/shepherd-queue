@@ -9,7 +9,8 @@ local fivem = {
     'GetPlayerIdentifiers', 'GetPlayerName', 'GetPlayers', 'GetNumPlayerIndices',
     'AddEventHandler', 'RegisterCommand', 'ExecuteCommand', 'TriggerEvent', 'TriggerClientEvent',
     'GetResourceState', 'StopResource', 'StartResource', 'PerformHttpRequest', 'SetHttpHandler',
-    'GetResourceKvpString', 'SetResourceKvp', 'LoadResourceFile', 'IsPrincipalAceAllowed', 'IsPlayerAceAllowed', 'GetInvokingResource', 'DropPlayer',
+    'GetResourceKvpString', 'SetResourceKvp', 'DeleteResourceKvp', 'StartFindKvp', 'FindKvp', 'EndFindKvp',
+    'GetNumPlayerTokens', 'GetPlayerToken', 'LoadResourceFile', 'IsPrincipalAceAllowed', 'IsPlayerAceAllowed', 'GetInvokingResource', 'DropPlayer',
     'RegisterNetEvent',
 }
 

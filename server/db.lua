@@ -1,6 +1,5 @@
 Shepherd = Shepherd or {}
 
--- Thin oxmysql wrapper. Every query the resource runs is listed here.
 local Db = {}
 Db.__index = Db
 
@@ -17,7 +16,7 @@ Db.SQL = {
     )]],
     ping = 'SELECT 1',
     getPlaytime = 'SELECT `minutes` FROM `shepherd_queue_playtime` WHERE `license` = ?',
-    -- Built per call with one (?, ?) per player; VALUES() works on MySQL and MariaDB.
+    -- VALUES() works on both MySQL and MariaDB.
     addPlaytime = 'INSERT INTO `shepherd_queue_playtime` (`license`, `minutes`) VALUES %s '
         .. 'ON DUPLICATE KEY UPDATE `minutes` = `minutes` + VALUES(`minutes`)',
     getState = 'SELECT `value`, `updated_at` FROM `shepherd_queue_state` WHERE `name` = ?',
@@ -35,7 +34,7 @@ function Db:available()
     return self.rt.resourceState('oxmysql') == 'started'
 end
 
--- Returns result, err. Yields until oxmysql answers or the timeout passes.
+-- Yields. Returns result, err.
 function Db:call(method, query, params)
     local pending = self.rt.newPromise()
     local settled = false
@@ -86,7 +85,7 @@ end
 
 local BATCH = 200
 
--- rows: { { license, minutes }, ... }, saved in one query per 200 players.
+-- rows: { { license, minutes }, ... }
 function Db:addPlaytime(rows)
     for first = 1, #rows, BATCH do
         local placeholders, params = {}, {}
