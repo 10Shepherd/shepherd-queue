@@ -33,15 +33,18 @@ Config = {
         },
     },
 
-    -- Members get priority while fewer than minOnline of the department are in game.
-    -- duty: job resource whose IsOnDuty(src) export is asked, or 'resource:ExportName'. Without it, everyone with the
-    -- role counts. See "Department balancing" in README.md.
+    -- Who is on duty, for the status board and for priority.
+    -- duty: job resource whose IsOnDuty(src) export is asked, or 'resource:ExportName'. Without it, everyone in game
+    -- with one of the roles counts.
+    -- To give members priority while fewer than minOnline are on duty, add their Discord roles, for example:
+    --   { name = 'EMS', duty = 'shepherd-ambulancejob', roles = { 'EMS' }, minOnline = 2, priority = 50 },
+    -- See "Department balancing" in README.md.
     Departments = {
-        Enabled = false,
+        Enabled = true,
         ShowOnStatusBoard = true, -- "Police 4 · EMS 2" on the status board
         List = {
-            -- { name = 'Police', roles = { 'Police' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 },
-            -- { name = 'EMS', roles = { 'EMS', 'Fire' }, minOnline = 2, priority = 50 },
+            { name = 'Police', duty = 'shepherd-policejob' },
+            { name = 'EMS', duty = 'shepherd-ambulancejob' },
         },
     },
 
@@ -123,7 +126,7 @@ Config = {
         LockoutSeconds = 600,
     },
 
-    -- Warns the console and shepherd_queue_admin_webhook when Discord can't be reached.
+    -- Warns the console and the staff log webhook (see AdminBoard) when Discord can't be reached.
     DiscordAlert = {
         Enabled = true,
         AfterSeconds = 120,
@@ -147,10 +150,13 @@ Config = {
         IntervalSeconds = 60, -- minimum 30
         ServerName = '', -- '' = sv_hostname
         Username = 'Server status',
+        ShowTodayStats = false, -- true = also show today's peak, different players, let in, longest queue, average wait
     },
 
-    -- Staff-only stats. Webhook in server.cfg, also used for staff actions and alerts:
+    -- Staff-only stats. Webhook in server.cfg, not the public board's:
     -- set shepherd_queue_admin_webhook "URL"
+    -- Staff actions (queue lock, kick, ...) and alerts are posted there too, unless they have their own webhook:
+    -- set shepherd_queue_actions_webhook "URL"
     AdminBoard = {
         Enabled = false,
         IntervalSeconds = 300, -- minimum 60

@@ -65,7 +65,40 @@ function Shepherd.QueueParts.boards(Q)
         return t('DURATION_VALUE', { MINUTES = seconds // 60, SECONDS = seconds % 60 })
     end
 
+    local function at(count, unixTime)
+        if not unixTime then
+            return tostring(count)
+        end
+        return t('ADMIN_PEAK_AT', { COUNT = count, TIME = ('<t:%d:t>'):format(unixTime) })
+    end
+
+    -- One field for departments counted by duty and one for those counted by role.
+    local function addDepartments(fields, departments)
+        local onDuty, online = {}, {}
+        for _, entry in ipairs(departments or {}) do
+            local list = entry.department.duty and onDuty or online
+            list[#list + 1] = ('%s %d'):format(entry.name, entry.count)
+        end
+        for _, group in ipairs({ { 'STATUS_ON_DUTY', onDuty }, { 'STATUS_DEPARTMENTS', online } }) do
+            if #group[2] > 0 then
+                fields[#fields + 1] = {
+                    name = t(group[1]),
+                    value = Util.truncate(table.concat(group[2], ' · '), 1024),
+                    inline = false,
+                }
+            end
+        end
+    end
+
+    local function access(locked)
+        if locked then
+            return t('STATUS_ACCESS_LOCKED')
+        end
+        return settings.whitelistRequired and t('STATUS_ACCESS_WHITELIST') or t('STATUS_ACCESS_OPEN')
+    end
+
     local function renderStatus(state)
+        local today = state.today
         local hours = state.uptimeSeconds // 3600
         local minutes = (state.uptimeSeconds % 3600) // 60
         local status = state.restarting and t('STATUS_RESTARTING') or t('STATUS_ONLINE')
@@ -98,15 +131,25 @@ function Shepherd.QueueParts.boards(Q)
                 value = t('STATUS_UPTIME_VALUE', { HOURS = hours, MINUTES = minutes }),
                 inline = true,
             },
+            {
+                name = t('STATUS_FREE'),
+                value = tostring(math.max(0, state.maxPlayers - state.players - state.loading)),
+                inline = true,
+            },
+            { name = t('STATUS_ACCESS'), value = access(state.locked), inline = true },
         }
-        if state.departments and #state.departments > 0 then
-            local parts = {}
-            for _, department in ipairs(state.departments) do
-                parts[#parts + 1] = ('%s %d'):format(department.name, department.count)
+        if settings.statusBoard.showTodayStats then
+            for _, field in ipairs({
+                { name = t('STATUS_PEAK'), value = at(today.peakPlayers, today.peakPlayersAt), inline = true },
+                { name = t('STATUS_UNIQUE'), value = tostring(today.uniqueCount), inline = true },
+                { name = t('STATUS_ADMITTED'), value = tostring(today.admitted), inline = true },
+                { name = t('STATUS_PEAK_QUEUE'), value = at(today.peakQueue, today.peakQueueAt), inline = true },
+                { name = t('STATUS_AVG_WAIT'), value = duration(today:averageWait()), inline = true },
+            }) do
+                fields[#fields + 1] = field
             end
-            fields[#fields + 1] =
-                { name = t('STATUS_DEPARTMENTS'), value = table.concat(parts, ' · '), inline = false }
         end
+        addDepartments(fields, state.departments)
         return {
             title = serverName(settings.statusBoard.serverName),
             description = description,
@@ -123,12 +166,6 @@ function Shepherd.QueueParts.boards(Q)
             rejected[#rejected + 1] = ('%s %d'):format(t(REASON_KEYS[reason] or reason), count)
         end
         table.sort(rejected)
-        local function at(count, unixTime)
-            if not unixTime then
-                return tostring(count)
-            end
-            return t('ADMIN_PEAK_AT', { COUNT = count, TIME = ('<t:%d:t>'):format(unixTime) })
-        end
         local name = serverName(settings.adminBoard.serverName)
         local history = {}
         for _, past in ipairs(Q.waits:before(s.day, settings.adminBoard.historyDays)) do
@@ -227,6 +264,7 @@ function Shepherd.QueueParts.boards(Q)
             restarting = restarting,
             locked = Q.lock ~= nil,
             departments = departments,
+            today = Q.stats,
             restartAt = minutes and os.time() + (Q.restartAt - now) // 1000 or nil,
             players = state.players,
             maxPlayers = state.maxClients,
@@ -255,6 +293,7 @@ function Shepherd.QueueParts.boards(Q)
         CreateThread(function()
             Wait(2000)
             while true do
+                Q.rollStatsDay() -- the board shows today's numbers
                 board:publish(boardState(false))
                 Wait(settings.statusBoard.intervalSeconds * 1000)
             end

@@ -91,7 +91,7 @@ local function dutySource(value)
 end
 
 local function normalizeDepartments(raw, errors)
-    local out = {}
+    local out, byDuty = {}, {}
     for index, entry in ipairs(type(raw) == 'table' and raw or {}) do
         local label = ('Departments.List[%d]'):format(index)
         if type(entry) ~= 'table' then
@@ -102,18 +102,35 @@ local function normalizeDepartments(raw, errors)
                 roles[#roles + 1] = roleRef(role)
             end
             local name = str(entry.name, '')
-            if name == '' or #roles == 0 or not tonumber(entry.priority) then
-                errors[#errors + 1] = label .. ' needs a name, at least one role and a numeric priority'
-            elseif entry.duty ~= nil and not dutySource(entry.duty) then
+            local duty = dutySource(entry.duty)
+            local minOnline = math.max(0, math.floor(tonumber(entry.minOnline) or 0))
+            if entry.duty ~= nil and not duty then
                 errors[#errors + 1] = label .. ".duty must be 'resource' or 'resource:ExportName'"
+            elseif name == '' then
+                errors[#errors + 1] = label .. ' needs a name'
+            elseif (not duty or minOnline > 0) and (#roles == 0 or not tonumber(entry.priority)) then
+                -- With a duty resource and no minOnline it is only counted
+                errors[#errors + 1] = label .. ' needs at least one role and a numeric priority'
             else
+                if duty then
+                    local key = duty.resource .. ':' .. duty.export
+                    byDuty[key] = byDuty[key] or {}
+                    table.insert(byDuty[key], { label = label, hasRoles = #roles > 0 })
+                end
                 out[#out + 1] = {
                     name = name,
                     roles = roles,
-                    duty = dutySource(entry.duty),
-                    minOnline = math.max(0, math.floor(tonumber(entry.minOnline) or 0)),
-                    priority = tonumber(entry.priority),
+                    duty = duty,
+                    minOnline = minOnline,
+                    priority = tonumber(entry.priority) or 0,
                 }
+            end
+        end
+    end
+    for _, sharing in pairs(byDuty) do
+        for _, entry in ipairs(#sharing > 1 and sharing or {}) do
+            if not entry.hasRoles then
+                errors[#errors + 1] = entry.label .. ' needs roles, because another department uses the same duty export'
             end
         end
     end
@@ -309,6 +326,7 @@ function ConfigCheck.normalize(raw)
             intervalSeconds = math.floor(number(board.IntervalSeconds, 60, 30, 3600)),
             serverName = type(board.ServerName) == 'string' and board.ServerName or '',
             username = type(board.Username) == 'string' and board.Username or 'Server status',
+            showTodayStats = bool(board.ShowTodayStats, false),
         },
         minAccountAgeDays = number(raw.MinAccountAgeDays, 0, 0, 3650),
         grace = {

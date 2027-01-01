@@ -8,14 +8,14 @@ local RED, GREEN = 15548997, 5763719
 function Shepherd.QueueParts.integrations(Q)
     local settings, logger, t = Q.settings, Q.logger, Q.t
 
-    local alertUrl = GetConvar('shepherd_queue_admin_webhook', '')
+    local alertUrl, alertUsername = Webhook.staffLog(GetConvar, settings.adminBoard.username)
 
     local function postAlert(title, description, color)
-        if not Webhook.isValidUrl(alertUrl) then
+        if not alertUrl then
             return
         end
         local body = json.encode({
-            username = settings.adminBoard.username,
+            username = alertUsername,
             allowed_mentions = { parse = {} },
             embeds = { { title = title, description = description, color = color } },
         })

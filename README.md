@@ -85,7 +85,13 @@ Text comes in English, German, French and Spanish.
    set shepherd_queue_admin_webhook "https://discord.com/api/webhooks/<id>/<token>"
    ```
 
-   Use a different channel from the public status board. Who can see the board is decided only by the Discord channel's permissions. The same webhook also gets the [Discord outage alerts](#discord-outage-alert), so it is worth setting even without the stats board.
+   Use a different channel from the public status board. Who can see the board is decided only by the Discord channel's permissions. Unless you set the webhook below, this one also gets the [staff actions](#staff-action-log) and the [Discord outage alerts](#discord-outage-alert).
+
+   To keep staff actions such as `queue lock` and all alerts out of the stats channel, create a webhook in another staff-only channel and add:
+
+   ```cfg
+   set shepherd_queue_actions_webhook "https://discord.com/api/webhooks/<id>/<token>"
+   ```
 9. Optional, for `PlaytimePriority`, `RestartPriority` or saved stats: install [oxmysql](https://github.com/communityox/oxmysql), set its `mysql_connection_string`, and start it before the queue:
 
    ```cfg
@@ -125,7 +131,7 @@ Text comes in English, German, French and Spanish.
 | `WhitelistRequired` | `false` | Require at least one role from `Rankings`. |
 | `WhitelistCard.Enabled` / `.ApplyLink` / `.DiscordLink` / `.TimeoutSeconds` | `false`, `''`, `''`, `60` | Show players who aren't whitelisted a card with Apply and Discord buttons. Links must start with `http://` or `https://`. Only used with `WhitelistRequired`. |
 | `BlockedRoles.KickOnline` / `.Roles` | `true`, `{}` | `Roles = { { role = 'Suspended', message = '...' } }`. Players with any of these roles can't join; `message = ''` uses `MSG_BLOCKED`. With `KickOnline`, players in game who get the role are removed. |
-| `Departments.Enabled` / `.ShowOnStatusBoard` / `.List` | `false`, `true`, `{}` | `List = { { name = 'Police', roles = { 'Police' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 } }`. See [Department balancing](#department-balancing). |
+| `Departments.Enabled` / `.ShowOnStatusBoard` / `.List` | `true`, `true`, police and EMS on duty | `List = { { name = 'Police', roles = { 'Police' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 } }`. See [Department balancing](#department-balancing). |
 | `PriorityPasses.MaxHours` | `720` | Longest pass `queue pass` may give (30 days). |
 | `QueueLock.DefaultMaxPriority` | `100` | Priority allowed in when `queue lock` is given no number. |
 | `MinAccountAgeDays` | `0` | Reject Discord accounts younger than this many days, with `MSG_ACCOUNT_TOO_NEW`. `0` turns it off. Players without a Discord ID are handled by `Requirements.Discord`, not by this. |
@@ -143,7 +149,7 @@ Text comes in English, German, French and Spanish.
 | `HttpApi.AllowedIps` | `{}` | The only addresses the endpoints answer, one IP per entry, no ranges. Others get `403`. Empty allows any address. |
 | `TxAdmin.AutoLock` | off, `5`, `100` | `Enabled`, `MinutesBefore` (1 to 30), `MaxPriority`. Locks the queue before a scheduled restart. See [txAdmin restarts](#txadmin-restarts). |
 | `AdminBoard.HistoryDays` | `7` | Earlier days whose average and longest wait the staff board shows, 0 to 14. Kept in KVP, so it works without a database. |
-| `DiscordAlert.Enabled` / `.AfterSeconds` | `true`, `120` | Warn when Discord has been unreachable this long (see below). Posts to `shepherd_queue_admin_webhook` if it is set; otherwise the console only. |
+| `DiscordAlert.Enabled` / `.AfterSeconds` | `true`, `120` | Warn when Discord has been unreachable this long (see below). Posts to `shepherd_queue_actions_webhook`, or `shepherd_queue_admin_webhook` if that isn't set; without either, the console only. |
 | `TxAdmin.RestartWarning` | `true` | Show txAdmin's scheduled restarts to waiting players and on the status board. |
 | `AdminBoard.Enabled` / `.IntervalSeconds` / `.DailySummary` / `.SaveStats` / `.ServerName` / `.Username` | `false`, `300`, `true`, `true`, `''`, `'Server stats'` | The staff stats board (see below). `IntervalSeconds` is at least 60. `SaveStats` keeps today's numbers across restarts when oxmysql runs. |
 | `PlaytimePriority.Enabled` / `.Tiers` | `false`, 10 h: 25, 50 h: 50, 200 h: 100 | The best tier a player reaches is subtracted from their rank priority. Needs oxmysql. |
@@ -156,7 +162,7 @@ Text comes in English, German, French and Spanish.
 | `Displays.Prefix` | `'[Queue]'` | Prefix for every message. |
 | `Displays.ConnectingLoop` | sheep frames | Animation appended to the waiting message. |
 | `Displays.Messages` | `{}` | Overrides any text from the chosen locale, by key, for example `MSG_CONNECTED = 'Loading you in...'`. The keys are in `locales/en.lua`. |
-| `StatusBoard.Enabled` / `.IntervalSeconds` / `.ServerName` / `.Username` | `false`, `60`, `''`, `'Server status'` | The Discord status board (see below). `IntervalSeconds` is at least 30. An empty `ServerName` uses `sv_hostname` without colour codes. |
+| `StatusBoard.Enabled` / `.IntervalSeconds` / `.ServerName` / `.Username` / `.ShowTodayStats` | `false`, `60`, `''`, `'Server status'`, `false` | The Discord status board (see below). `ShowTodayStats` adds today's numbers, which are otherwise only on the staff stats board. `IntervalSeconds` is at least 30. An empty `ServerName` uses `sv_hostname` without colour codes. |
 | `Rankings` | example | `{ role = 'ID, alias or role name', priority = n, message = 'optional' }`. |
 
 The messages themselves are in `locales/<Locale>.lua`. Messages support `{QUEUE_NUM}` (the player's position), `{QUEUE_MAX}` (the queue length) and `{QUEUE_ETA}` (the estimated wait: `estimating`, `under a minute` or `about N min`). The estimate uses the spacing of the last 10 admissions from the past 15 minutes, so it shows `estimating` until two players have been let in.
@@ -246,12 +252,15 @@ Flock RP
 Last updated 1 minute ago · refreshes every 60s
 
 Players 48 / 48    In queue 6    Loading in 1
-Estimated wait about 4 min    Uptime 3h 12m
-Departments online  Police 4 · EMS 2 · Mechanics 1
+Estimated wait about 4 min    Uptime 3h 12m    Free slots 0
+Access Whitelist
+On duty  Police 4 · EMS 2
+Departments online  Mechanics 1
 ```
 
-- **Departments** appear only with `Departments.Enabled` and `ShowOnStatusBoard`. They count players in game with a department role, or the players on duty when the department has `duty` set.
-- **Queue lock.** While the queue is locked the board shows "🔒 Locked: staff only for now".
+- **Departments** appear only with `Departments.Enabled` and `ShowOnStatusBoard`. Those with `duty` set are under "On duty" and count who is on duty. The others are under "Departments online" and count players in game with a department role.
+- **Today's numbers** (peak, different players, let in from queue, longest queue and average wait) are hidden by default, and stay on the [staff stats board](#staff-stats-board). Set `ShowTodayStats = true` to show them here too. They use the server's local time and start again at midnight. After a restart they start from zero, unless `AdminBoard` is on with `SaveStats`.
+- **Queue lock.** While the queue is locked the board shows "🔒 Locked: staff only for now", and **Access** shows "🔒 Locked: staff only" instead of "Whitelist" or "Open to everyone".
 - **One message, edited in place.** The message ID is stored with FiveM's resource KVP, so restarts keep editing the same message. If someone deletes it, a new one is posted on the next update.
 - **Restarts.** On a normal resource stop the board switches to "🟠 Restarting". With txAdmin, a scheduled restart shows as "🟠 Restart in 5 minutes" as soon as txAdmin announces it (see [txAdmin restarts](#txadmin-restarts)).
 - **Crashes and outages.** If the server crashes or loses its connection, nothing can update the board. The "Last updated" time is a Discord timestamp that keeps counting up ("5 minutes ago"), so anyone can see it's stale.
@@ -348,13 +357,14 @@ Config.Departments = {
     ShowOnStatusBoard = true,
     List = {
         { name = 'Police', roles = { 'Police', 'Sheriff' }, duty = 'shepherd-policejob', minOnline = 4, priority = 50 },
-        { name = 'EMS', roles = { 'EMS' }, minOnline = 2, priority = 50 },
+        { name = 'EMS', roles = { 'EMS' }, duty = 'shepherd-ambulancejob', minOnline = 2, priority = 50 },
         { name = 'Mechanics', roles = { 'Mechanic' }, minOnline = 0, priority = 0 }, -- board only
     },
 }
 ```
 
 - `duty` names the job resource that knows who is on duty. Its server export `IsOnDuty(src)` is asked; write `'resource:ExportName'` for another export that takes a server ID and returns `true` or `false`. Everyone on duty there then counts, whatever their Discord roles, so an officer playing a civilian character doesn't. When several departments use the same export, a player also needs a role of the department to count for it. If that resource isn't running, nobody counts and the console says so once.
+- With `duty`, a department that is only counted needs nothing else: `{ name = 'EMS', duty = 'shepherd-ambulancejob' }`. `roles` and `priority` are needed for `minOnline`, and `roles` when departments share a duty export.
 - Without `duty`, everyone in game with the role counts, whichever character they play.
 - While fewer than `minOnline` members of a department count, a connecting member gets `priority`, if that beats their own rank. They see `MSG_DEPARTMENT` ("Police is short-handed, so you have priority").
 - `minOnline = 0` never boosts; use it to show a department on the status board only.
@@ -412,9 +422,9 @@ FiveM    `fivem:1234567`
 
 ## Staff action log
 
-With the `shepherd_queue_admin_webhook` convar set, these staff actions are posted to that channel, from the command and from the menu: `front`, `kick`, `lock`, `unlock`, `pass` and `pass remove`. Posts name the staff member and the player, with the kick reason, priority, hours, note or lock message. Nobody is pinged, and only the first characters of a license are shown. `AdminBoard.Enabled` isn't needed.
+With the `shepherd_queue_actions_webhook` convar set, these staff actions are posted to that channel. Without it they go to `shepherd_queue_admin_webhook`, the staff stats channel. They are posted from the command and from the menu: `front`, `kick`, `lock`, `unlock`, `pass` and `pass remove`. Posts name the staff member and the player, with the kick reason, priority, hours, note or lock message. Nobody is pinged, and only the first characters of a license are shown. `AdminBoard.Enabled` isn't needed.
 
-Players removed from the game because they were given a [blocked role](#blocked-roles) are posted there too, with the role.
+What the queue does by itself is posted there too: [Discord outages](#discord-outage-alert), players removed from the game because they were given a [blocked role](#blocked-roles), possible alt accounts, and automatic restart locks.
 
 Passes given through the exports aren't posted. A `kick` is also posted to the queue webhook when that is on, without the staff member or the reason.
 
@@ -423,7 +433,7 @@ Passes given through the exports aren't posted. A `kick` is also posted to the q
 FiveM gives the server a list of hardware tokens per player. Two accounts count as the same computer when at least `HardwareTokens.MinMatches` tokens match, because unrelated computers can share one.
 
 - **Reconnect limit.** `ConnectRateLimit` also counts per computer, so switching accounts doesn't get around it.
-- **Possible alt accounts.** The first time two Rockstar accounts use the same computer, it is logged in the console and posted to `shepherd_queue_admin_webhook`, with both names and Discord accounts.
+- **Possible alt accounts.** The first time two Rockstar accounts use the same computer, it is logged in the console and posted to the [staff log](#staff-action-log), with both names and Discord accounts.
 
 Nobody is turned away for sharing a computer: it can be a sibling. Spoofing tools can change the tokens, so no message doesn't prove there is no alt.
 
@@ -432,7 +442,7 @@ Nobody is turned away for sharing a computer: it can be a sibling. Spoofing tool
 shepherd-discord keeps track of whether Discord answers (`GetDiscordStatus`). When it has failed for `DiscordAlert.AfterSeconds` (2 minutes by default), the queue:
 
 - prints a console warning, and
-- posts to the staff channel (`shepherd_queue_admin_webhook`, the same webhook as the staff stats board), for example: *"Discord unreachable: shepherd-discord has not reached Discord for 2 min (the bot token is wrong or was reset). The whitelist is on, so players are being rejected until it works again."*
+- posts to the [staff log](#staff-action-log) (`shepherd_queue_actions_webhook`, or `shepherd_queue_admin_webhook` if that isn't set), for example: *"Discord unreachable: shepherd-discord has not reached Discord for 2 min (the bot token is wrong or was reset). The whitelist is on, so players are being rejected until it works again."*
 
 When Discord works again it posts *"Discord works again after 7 min. Players rejected meanwhile: 12."* There is one alert per outage. The causes it reports are a network or Discord failure, a wrong or reset bot token, shepherd-discord not being configured, or shepherd-discord not running.
 
@@ -521,7 +531,7 @@ Any key you leave out falls back to English.
 - The status board webhook URL is a secret like the others. It is read only from the `shepherd_queue_status_webhook` convar, must be a `discord.com` webhook URL, and the board never mentions or pings anyone.
 - The update check (`UpdateCheck`) sends one anonymous `GET` to `api.github.com` at start. It sends no server or player data, and it can be turned off.
 - Identifiers come only from FiveM, matched by exact prefix: `license:` never matches `license2:`.
-- The staff stats board uses its own `shepherd_queue_admin_webhook` convar, kept apart from the public board. It shows counts only: no names, licenses or Discord IDs.
+- The staff stats board uses its own `shepherd_queue_admin_webhook` convar, kept apart from the public board. The board shows counts only: no names, licenses or Discord IDs. Staff actions and alerts do name players, and go to the same channel unless `shepherd_queue_actions_webhook` is set.
 - A place held by `QueueGrace` is tied to the Rockstar license, so only the same player can take it back.
 - The account age is read from the Discord ID FiveM verified for that player, so a client can't fake it.
 - The database stores Rockstar license identifiers and minutes played, nothing else about players. Queries are parameterized.
@@ -544,7 +554,7 @@ Run `shepherd check` first: it checks the queue's webhooks, the database, the St
 | Hostname keeps a queue prefix after a crash | Restart the resource, or reset `sv_hostname`. It is restored on a normal stop. |
 | `No such export ... in resource shepherd-discord` | Start `shepherd-discord` before `shepherd-queue`. |
 | `... need oxmysql: start oxmysql before this resource` | Add `ensure oxmysql` above `ensure shepherd-queue`, and check its `mysql_connection_string`. |
-| No outage alerts in Discord | Set `shepherd_queue_admin_webhook`. Without it, alerts only go to the console. |
+| No outage alerts in Discord | Set `shepherd_queue_actions_webhook` or `shepherd_queue_admin_webhook`. Without either, alerts only go to the console. |
 | Your bot gets `429 too_many_attempts` | That address sent too many wrong keys. Fix the key and wait `HttpApi.LockoutSeconds`, or restart the resource. |
 | A player with a blocked role is still in game | They are removed when shepherd-discord next reads their roles: turn on `AcePerms.AutoRefresh` or `RoleWatch`, or run `refreshPerms <id>`. |
 | Departments always show 0 | The department roles don't resolve (check the names), nobody with those roles joined since the resource started, or the department has `duty` set and nobody is on duty. |
@@ -566,7 +576,7 @@ To check your setup on your own server:
 6. Stop the resource while someone waits, and confirm they get the restart message and `hardcap` is running again.
 7. Run `shepherd check` and `queue reload`, and confirm both report no errors.
 8. With txAdmin, schedule a restart a few minutes ahead and confirm waiting players see "Server restarts in ... min." and the status board shows it.
-9. With `shepherd_queue_admin_webhook` set, briefly put a wrong bot token in `shepherd_discord_token` and restart shepherd-discord. After about 2 minutes the staff channel should get "Discord unreachable", and a recovery message once the right token is back.
+9. With `shepherd_queue_actions_webhook` or `shepherd_queue_admin_webhook` set, briefly put a wrong bot token in `shepherd_discord_token` and restart shepherd-discord. After about 2 minutes the staff channel should get "Discord unreachable", and a recovery message once the right token is back.
 10. Give yourself a test role listed in `BlockedRoles`, and confirm you can't connect.
 11. Run `queue lock`, confirm a normal account is turned away and staff can join, then `queue unlock`.
 12. Run `queue pass <your Discord ID> 1 1`, and confirm you queue first with the pass message.

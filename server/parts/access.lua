@@ -43,7 +43,15 @@ function Shepherd.QueueParts.access(Q)
     end
 
     function Q.needsRoles()
-        return #settings.rankings > 0 or #settings.blocked.roles > 0 or settings.departments.enabled
+        if #settings.rankings > 0 or #settings.blocked.roles > 0 then
+            return true
+        end
+        for _, department in ipairs(settings.departments.enabled and settings.departments.list or {}) do
+            if #department.roles > 0 then
+                return true
+            end
+        end
+        return false
     end
 
     function Q.blockedMessage(roles)

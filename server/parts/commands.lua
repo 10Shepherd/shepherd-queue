@@ -121,11 +121,14 @@ function Shepherd.QueueParts.commands(Q)
             add('warn', 'hardcap is still running and will bypass the queue; remove `ensure hardcap` from server.cfg')
         end
 
-        local adminHook = settings.adminBoard.enabled or settings.discordAlert.enabled or settings.command.enabled
+        local actionsUrl = GetConvar('shepherd_queue_actions_webhook', '')
+        local adminHook = settings.adminBoard.enabled
+            or not Webhook.isValidUrl(actionsUrl) and (settings.discordAlert.enabled or settings.command.enabled)
         for _, hook in ipairs({
             { settings.webhook.enabled, 'queue webhook', 'shepherd_queue_webhook' },
             { settings.statusBoard.enabled, 'status board', 'shepherd_queue_status_webhook' },
             { adminHook, 'staff webhook', 'shepherd_queue_admin_webhook' },
+            { actionsUrl ~= '', 'staff log', 'shepherd_queue_actions_webhook' },
             { settings.joinLog.enabled, 'join log', 'shepherd_queue_joinlog_webhook' },
         }) do
             if hook[1] then
@@ -144,6 +147,13 @@ function Shepherd.QueueParts.commands(Q)
                         add('warn', ('%s: could not verify the webhook (HTTP %s)'):format(hook[2], tostring(status)))
                     end
                 end
+            end
+        end
+
+        for _, department in ipairs(settings.departments.enabled and settings.departments.list or {}) do
+            local duty = department.duty
+            if duty and GetResourceState(duty.resource) ~= 'started' then
+                add('warn', ('%s: %s is not running, so nobody counts as on duty'):format(department.name, duty.resource))
             end
         end
 
@@ -224,14 +234,18 @@ function Shepherd.QueueParts.commands(Q)
 
     local staffHook
     do
-        local url = GetConvar('shepherd_queue_admin_webhook', '')
-        if Webhook.isValidUrl(url) then
+        local url, username = Webhook.staffLog(GetConvar, settings.adminBoard.username)
+        if url then
             staffHook = Webhook.new({
                 url = url,
-                username = settings.adminBoard.username,
+                username = username,
                 logger = logger,
                 runtime = { send = PerformHttpRequest, json = json, sleep = Wait, createThread = CreateThread },
             })
+        end
+        local actionsUrl = GetConvar('shepherd_queue_actions_webhook', '')
+        if actionsUrl ~= '' and not Webhook.isValidUrl(actionsUrl) then
+            logger.warn('the shepherd_queue_actions_webhook convar is not a Discord webhook URL')
         end
     end
 

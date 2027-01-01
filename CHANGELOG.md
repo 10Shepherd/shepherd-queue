@@ -2,6 +2,30 @@
 
 All notable changes to shepherd-queue. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `StatusBoard.ShowTodayStats`: show today's peak, different players, players let in, longest queue and average wait on the public status board.
+- `shepherd_queue_actions_webhook`: a separate webhook for staff actions (`queue front`, `kick`, `lock`, `unlock`, `pass`) and automatic alerts (Discord outages, blocked roles, possible alt accounts, automatic restart locks). Without it they still go to `shepherd_queue_admin_webhook`.
+
+### Changed
+- The public status board no longer shows today's numbers by default. Set `StatusBoard.ShowTodayStats = true` to bring them back. The staff stats board is unchanged.
+
+### Fixed
+- "Access" on the status board shows that the queue is locked, instead of "Open to everyone" or "Whitelist".
+
+## 1.7.0
+
+### Added
+- The status board shows free slots, today's peak, different players, players let in, longest queue and average wait, and whether the whitelist is on.
+- The status board lists departments with a `duty` resource under "On duty", apart from those counted by role.
+- `config.lua` counts police (shepherd-policejob) and EMS (shepherd-ambulancejob) on duty by default.
+- `shepherd check` tells whether each department's duty resource is running.
+
+### Changed
+- A department with `duty` needs no `roles` and `priority`, unless it uses `minOnline` or shares its duty export.
+- `Departments.Enabled` is on in the default `config.lua`.
+
 ## 1.6.0
 
 ### Added

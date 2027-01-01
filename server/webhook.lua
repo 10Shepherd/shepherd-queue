@@ -22,6 +22,20 @@ function Webhook.isValidUrl(url)
         )
 end
 
+-- Where staff actions and alerts go: their own webhook, or the stats board's when that isn't set.
+-- Returns nil when neither is a webhook URL.
+function Webhook.staffLog(getConvar, adminUsername)
+    local url = getConvar('shepherd_queue_actions_webhook', '')
+    if Webhook.isValidUrl(url) then
+        return url, 'Queue staff log'
+    end
+    url = getConvar('shepherd_queue_admin_webhook', '')
+    if Webhook.isValidUrl(url) then
+        return url, adminUsername
+    end
+    return nil
+end
+
 function Webhook.new(opts)
     local self = setmetatable({
         url = opts.url,
