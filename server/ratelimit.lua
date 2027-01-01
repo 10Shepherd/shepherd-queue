@@ -14,7 +14,6 @@ local function prune(list, cutoff)
     end
 end
 
--- Returns nil if allowed, otherwise the milliseconds to wait.
 function RateLimit:hit(key, now)
     local list = self.hits[key] or {}
     prune(list, now - self.windowMs)

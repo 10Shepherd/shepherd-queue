@@ -136,7 +136,6 @@ function Shepherd.QueueParts.admission(Q)
         end
     end
 
-    -- Returns rank, or nil plus a message and a reason. Also returns the role set when it was read.
     local function rankPlayer(src, hasDiscord)
         if not Q.needsRoles() then
             return { priority = settings.defaultPriority }

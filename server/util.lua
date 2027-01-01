@@ -36,7 +36,6 @@ function Util.truncate(text, maxChars)
     return cut and text:sub(1, cut - 1) or text
 end
 
--- Strips colour codes and control characters.
 function Util.safeName(name)
     local text = tostring(name):gsub('%^%d', ''):gsub('%c', ' ')
     return Util.truncate(text, 64)

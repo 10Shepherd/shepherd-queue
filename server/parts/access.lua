@@ -63,7 +63,7 @@ function Shepherd.QueueParts.access(Q)
         return nil
     end
 
-    local dutyWarned = {} -- so a broken export is reported once
+    local dutyWarned = {}
 
     local function dutyKey(department)
         return department.duty and department.duty.resource .. ':' .. department.duty.export

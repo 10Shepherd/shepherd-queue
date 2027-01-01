@@ -125,7 +125,6 @@ do
     end
 end
 
--- event: QUEUED, ADMITTED, LEFT or KICKED
 function Q.notify(kind, event, playerName)
     if webhook then
         webhook:post(kind, t('WEBHOOK_' .. event .. '_TITLE'), playerName, t('WEBHOOK_' .. event))

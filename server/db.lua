@@ -85,7 +85,6 @@ end
 
 local BATCH = 200
 
--- rows: { { license, minutes }, ... }
 function Db:addPlaytime(rows)
     for first = 1, #rows, BATCH do
         local placeholders, params = {}, {}

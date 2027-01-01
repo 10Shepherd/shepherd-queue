@@ -28,7 +28,6 @@ function Shepherd.QueueParts.hardware(Q)
         return tokens
     end
 
-    -- Returns the milliseconds to wait, or nil when allowed.
     function Q.computerTooFast(tokens, now)
         local waits = {}
         for _, token in ipairs(tokens) do

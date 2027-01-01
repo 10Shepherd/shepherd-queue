@@ -72,7 +72,6 @@ function Shepherd.QueueParts.boards(Q)
         return t('ADMIN_PEAK_AT', { COUNT = count, TIME = ('<t:%d:t>'):format(unixTime) })
     end
 
-    -- One field for departments counted by duty and one for those counted by role.
     local function addDepartments(fields, departments)
         local onDuty, online = {}, {}
         for _, entry in ipairs(departments or {}) do
@@ -293,7 +292,7 @@ function Shepherd.QueueParts.boards(Q)
         CreateThread(function()
             Wait(2000)
             while true do
-                Q.rollStatsDay() -- the board shows today's numbers
+                Q.rollStatsDay()
                 board:publish(boardState(false))
                 Wait(settings.statusBoard.intervalSeconds * 1000)
             end

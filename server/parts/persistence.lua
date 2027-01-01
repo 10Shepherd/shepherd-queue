@@ -13,7 +13,6 @@ function Shepherd.QueueParts.persistence(Q)
         return Q.playtime[license] or 0
     end
 
-    -- Returns the minutes moved out of the session.
     local function takeMinutes(license, now)
         local session = Q.sessions[license]
         if not session then

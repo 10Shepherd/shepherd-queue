@@ -24,7 +24,7 @@ function Shepherd.QueueParts.joinlog(Q)
         logger = logger,
         runtime = { send = PerformHttpRequest, json = json, sleep = Wait, createThread = CreateThread },
     })
-    local joinedAt = {} -- server ID -> game time
+    local joinedAt = {}
 
     local function code(value)
         return value and ('`%s`'):format(value) or t('ADMIN_NONE')

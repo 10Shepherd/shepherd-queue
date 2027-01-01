@@ -23,7 +23,6 @@ function Webhook.isValidUrl(url)
 end
 
 -- Where staff actions and alerts go: their own webhook, or the stats board's when that isn't set.
--- Returns nil when neither is a webhook URL.
 function Webhook.staffLog(getConvar, adminUsername)
     local url = getConvar('shepherd_queue_actions_webhook', '')
     if Webhook.isValidUrl(url) then
@@ -76,7 +75,6 @@ function Webhook:postEmbed(embed)
     end
 end
 
--- Returns the HTTP status (0: none) and the seconds Discord asks to wait.
 function Webhook:send(embeds)
     local status, wait
     local body = ('{"username":%s,"allowed_mentions":{"parse":[]},"embeds":[%s]}'):format(

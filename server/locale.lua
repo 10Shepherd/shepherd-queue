@@ -1,7 +1,6 @@
 Shepherd = Shepherd or {}
 Shepherd.Locales = Shepherd.Locales or {}
 
--- Config override, chosen language, English, then the key itself.
 local Locale = {}
 Locale.__index = Locale
 

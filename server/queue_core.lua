@@ -57,7 +57,7 @@ function QueueCore:upsert(key, data)
         key = key,
         seq = self.seq,
         source = data.source,
-        base = data.priority, -- the rank priority
+        base = data.priority,
         priority = data.priority, -- rank priority minus any waiting bonus
         message = data.message,
         name = data.name,
@@ -81,7 +81,6 @@ function QueueCore:moveToFront(key)
     return true
 end
 
--- Pinned entries stay at the front.
 function QueueCore:reprioritize(effective)
     for _, entry in ipairs(self.order) do
         if not entry.pinned then
